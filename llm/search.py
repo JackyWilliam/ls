@@ -20,13 +20,38 @@ if __package__:
 else:
     from utils import read_json
 
-instruction = """TODO: say who the LLM is and what it must do."""
+instruction = 'You are a research assistant who writes search queries for a database of academic papers. Read the research question and ' \
+'find its key elements: the main topics a relevant paper must cover. Most questions have two or three key elements. Create a list of synonyms ' \
+'for these for these key elements. Then write five search queries. Each query must contain exactly one word from the list of synonyms for ' \
+'every key element, so a query has as many words as the question has key elements. Across the five queries, use different words for the same key' \
+' element so that together they find papers that describe the same topic in different ways.'
 
-context = """TODO: the labels, rules and facts the LLM needs."""
+context = 'A paper is found by a query only if its title or abstract contains every word of that query, ' \
+'so every extra or uncommon word causes papers to be missed. Choose each word the way researchers write ' \
+'it in a paper abstract, not the name of the whole field: for example, use "perception", "detection" or ' \
+'"image" instead of "computer vision", and "adolescent" or "teen" instead of "teenagers". ' \
+'Use single words only, never a phrase such as "machine learning" or "social media". ' \
+'If the question lists several examples of one key element, such as several weather conditions, ' \
+'spread them across the queries so each example appears in at least one query. ' \
+'Write every query in lowercase with no punctuation.'
 
-examples = """TODO: a few examples of input and the exact output you want."""
+examples = 'Question: "How do rain, fog and snow affect computer-vision systems for driving?" ' \
+'Key elements: weather (rain, fog, snow), vision (detection, lidar, perception), driving (driving, autonomous) ' \
+'Response:  ["fog detection driving", "snow lidar driving", "rain perception autonomous"] ' \
+'Question: "What effect does social media use have on anxiety in teenagers?" ' \
+'Key elements: social media (instagram, online, smartphone, facebook), anxiety (anxiety, stress, wellbeing), ' \
+'teenagers (adolescent, teen, youth) ' \
+'Response:  ["instagram anxiety adolescent", "online stress teen", ' \
+'"smartphone anxiety youth", "facebook wellbeing adolescent"] ' \
+'Question: "Can machine learning predict crop yields from satellite imagery?" ' \
+'Key elements: machine learning (neural, learning, regression), crop yield (yield, wheat, maize), ' \
+'satellite imagery (satellite, landsat, sentinel) ' \
+'Response:  ["neural yield satellite", "learning wheat satellite", ' \
+'"regression maize landsat", "learning yield sentinel"]'
 
-output_format = """TODO: the exact JSON the LLM must return."""
+
+output_format = 'The outputs should be in a JSON format with they only one key "queries".'
+
 
 
 def build_prompt(research_question):
@@ -40,15 +65,29 @@ Output:</query>"""
 
 
 def build_queries(research_question):
-    # TODO: write this function. The docstring at the top of this file is the contract.
-    # 1. build_prompt(research_question), call
-    #    ollama.generate(model="llama3.2", prompt=prompt, format="json", options={"num_predict": 500}),
-    #    and read the answer with read_json. The LLM must answer in JSON, so ask for one key, queries,
-    #    with a list of short queries.
-    # 2. Check it: at least three queries, each a string that is not empty. Ask again (up to 3 tries)
-    #    if not, then raise ValueError.
-    # 3. Return the list (not a dict), with at most five queries.
-    raise NotImplementedError("build_queries is not written yet")
+    valid_query_list = False
+    counter = 0
+    while not valid_query_list:
+
+        prompt = build_prompt(research_question)
+        reply = ollama.generate(model="llama3.2", prompt=prompt, format="json", options={"num_predict": 500})
+        response = reply.response
+        query_list = read_json(response).get("queries", [])
+
+        if len(query_list) >= 3: #checks length of list
+            valid_query_list = True   #turns validation bool to true. loop turns back false if entry is empty or not a string
+
+            for entry in query_list:
+                if type(entry) != str or len(entry) == 0:
+                    valid_query_list = False
+
+        if not valid_query_list:
+            counter += 1
+
+        if counter >= 3:
+            raise ValueError
+
+    return query_list
 
 
 if __name__ == "__main__":
