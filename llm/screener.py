@@ -28,13 +28,33 @@ else:
 
 DECISIONS = ["include", "exclude"]
 
-instruction = """TODO: say who the LLM is and what it must do."""
+instruction = """You are a literature review screener. Read the paper abstract, the research question, and the criteria. Decide whether to include or exclude the paper, and give one short sentence explaining the reason."""
 
-context = """TODO: the labels, rules and facts the LLM needs."""
+context = """Use only two labels: "include" or "exclude".
+To be "include", a paper must meet ALL of these:
+1. It is about driving, vehicles, or autonomous driving.
+2. It studies computer vision or sensor perception (such as camera, LiDAR, radar, thermal, or infrared imaging).
+3. It deals with rain, fog, or snow.
 
-examples = """TODO: a few examples of input and the exact output you want."""
+Label as "exclude" if:
+- It is about weather science, meteorology, clouds, or rainfall forecasting, even if it mentions radar, rain, or fog.
+- It is about radio, wireless networks, satellites, or optical communication links, even if it mentions rain attenuation or fog.
+- It is not about sensor perception for driving."""
 
-output_format = """TODO: the exact JSON the LLM must return."""
+examples = """Paper: [S1] Self-driving cars struggle to detect pedestrians in heavy snow. [S2] We combine camera and LiDAR data to improve pedestrian detection in snowy weather.
+Output: {"decision": "include", "reason": "It studies camera and LiDAR perception for self-driving cars in snow."}
+
+Paper: [S1] We use a new machine learning model to predict hourly rainfall rates from weather radar images. [S2] Our method improves storm forecasting accuracy.
+Output: {"decision": "exclude", "reason": "It is a weather-science study about rainfall forecasting, not driving perception."}
+
+Paper: [S1] Heavy rain causes signal loss in 5G wireless links. [S2] We design a power control method to keep satellite and radio communication stable during rain.
+Output: {"decision": "exclude", "reason": "It is a radio and satellite communication study, not driving perception."}"""
+
+output_format = """Return a JSON object with exactly two keys:
+{
+  "decision": "include" or "exclude",
+  "reason": "One short sentence naming the criterion used."
+}"""
 
 
 def build_prompt(paper_text, research_question, criteria):
@@ -50,14 +70,27 @@ Output:</query>"""
 
 
 def screen(paper_text, research_question, criteria):
-    # TODO: write this function. The docstring at the top of this file is the contract.
-    # 1. build_prompt(...), call
-    #    ollama.generate(model="llama3.2", prompt=prompt, format="json", options={"num_predict": 500}),
-    #    and read the answer with read_json.
-    # 2. Check it: answer["decision"] is in DECISIONS and reason is a str.
-    #    Ask again (up to 3 tries) if it fails, then raise ValueError.
-    # 3. Return {"decision": ..., "reason": ...}.
-    raise NotImplementedError("screen is not written yet")
+    prompt = build_prompt(paper_text, research_question, criteria)
+    tries = 0
+
+    while tries < 3:
+        output = ollama.generate(
+            model="llama3.2",
+            prompt=prompt,
+            format="json",
+            options={"num_predict": 500}
+        )
+        answer = read_json(output.response)
+
+        if "decision" in answer and "reason" in answer:
+            decision = answer["decision"]
+            reason = answer["reason"]
+            if decision in DECISIONS and type(reason) == str and reason.strip() != "":
+                return {"decision": decision, "reason": reason}
+
+        tries = tries + 1
+
+    raise ValueError("Could not get a valid decision and reason from the LLM.")
 
 
 if __name__ == "__main__":
