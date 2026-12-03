@@ -113,4 +113,4 @@ def explain(paper_text, audience):
 
 if __name__ == "__main__":
     paper = "[S1] Cameras fail in fog.\n[S2] We test a LiDAR detector on 300 foggy scenes.\n[S3] It finds 20% more cars."
-    print(explain(paper, "a high school student"))
+    print(explain(paper, "a high school student")) 
