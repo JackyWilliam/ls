@@ -109,6 +109,8 @@ def explain(paper_text, audience):
             and quote in paper_text
         ):
             return {"explanation": explanation, "quote": quote}
+        
+    raise ValueError("LLM failed to produce a valid explanation and exact quote after 3 tries.")
 
 
 if __name__ == "__main__":
