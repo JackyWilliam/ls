@@ -1,0 +1,12 @@
+[
+  {
+    "question": "umm, can deep learning, like, forecast traffic speed on road networks?",
+    "papers": [
+      {
+        "doi": "10.48550/arXiv.1707.01926",
+        "title": "Diffusion Convolutional Recurrent Neural Network: Data-Driven Traffic Forecasting"
+      },
+      "10.48550/arXiv.1709.04875"
+    ]
+  }
+]

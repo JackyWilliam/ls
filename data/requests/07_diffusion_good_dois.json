@@ -1,0 +1,11 @@
+[
+  {
+    "question": "how do, umm, diffusion models, you know, generate images?",
+    "papers": [
+      "10.48550/arXiv.2006.11239",
+      {
+        "doi": "10.48550/arXiv.2112.10752"
+      }
+    ]
+  }
+]

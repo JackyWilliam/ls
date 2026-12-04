@@ -1,67 +1,454 @@
-"""LitScout: joins the five tools into one literature-review helper.
+"""LitScout: a literature-review assistant.
 
-Run from the project folder:  python3 main.py
-Type a paper number (1 to 10), "all" for every paper in data/cases.json, "search" for the queries, or "quit".
+A researcher asks a research question out loud. LitScout searches arXiv, reads the abstracts it finds,
+keeps the papers that fit the question, ranks them, and says in plain words why each one is worth reading.
+It also checks the papers that someone recommended to the researcher: is each one real, and does it fit?
+
+Run from the project folder:
+    python3 main.py data/requests/01_snow_driving.json
+The file holds a list of requests (or one request):
+    [{"question": "umm so like, how do self-driving cars, you know, see the road when it snows?",
+      "papers": ["10.48550/arXiv.1706.03762", {"doi": "10.48550/arXiv.2101.99999", "title": "..."}]}]
+"papers" may be empty or left out. Ollama must be running, with the llama3.2 model.
+
+Who does what:
+    arxiv_api.py        searches arXiv and looks up a DOI (no LLM)
+    llm/question.py     takes the filler words out of the spoken question
+    llm/search.py       turns the question into search queries
+    llm/ranker.py       splits the question into parts and measures how much of it a paper covers
+    llm/screener.py     decides if a paper fits the question
+    llm/explainer.py, llm/summarizer.py, llm/details.py    describe a paper from its own abstract
 """
+import difflib
+import json
+import re
+import sys
+
+import arxiv_api
 from llm.details import extract
 from llm.explainer import explain
+from llm.question import clean_question
+from llm.ranker import coverage, part_weights, question_parts, total_score
 from llm.screener import screen
 from llm.search import build_queries
 from llm.summarizer import summarize
-from llm.utils import load_data
 
-DATA = load_data("cases.json")
-AUDIENCE = "a high school student"
+MIN_RANKED = 5      # the researcher is always shown at least this many papers
+MAX_RANKED = 8      # and no more than this many from the search
+PER_QUERY = 8       # papers taken from arXiv for one query
+MAX_SCREENED = 30   # the screener reads at most this many new papers in one round
 
+# The explainer is not told the question. When it was, it wrote the question into its explanation
+# of every paper ("... when it snows"), also for papers that say nothing about it.
+AUDIENCE = "a researcher from another field"
 
-def review(case):
-    """Screens one paper. If it is included, prints its details, summary and explanation."""
-    print("\nPaper " + str(case["id"]) + ": " + case["title"])
-    decision = screen(case["paper_text"], DATA["research_question"], DATA["criteria"])
-    print("Decision: " + decision["decision"] + " (" + decision["reason"] + ")")
-    if decision["decision"] != "include":
-        return
-    details = extract(case["paper_text"])
-    for key in ["task", "data", "method", "results"]:
-        print(key.capitalize() + ": " + details[key]["value"] + '  "' + details[key]["quote"] + '"')
-    print("Summary:")
-    print(summarize(case["paper_text"]))
-    explained = explain(case["paper_text"], AUDIENCE)
-    print("For " + AUDIENCE + ": " + explained["explanation"])
-    print('Evidence: "' + explained["quote"] + '"')
+# "Attention Is All You Need": a paper that is certain to exist. See arxiv_answers().
+KNOWN_PAPER = "10.48550/arXiv.1706.03762"
 
 
-def run(command):
+def say(text=""):
+    # flush=True shows each line at once. A run takes about a minute, and without it the
+    # screen stays empty until the end when the output goes to a file or a pipe.
+    print(text, flush=True)
+
+
+def load_requests(path):
+    """Reads the request file and returns a list of requests. Raises ValueError if the file can't be used."""
     try:
-        if command == "search":
-            print("Research question: " + DATA["research_question"])
-            print("Queries:", build_queries(DATA["research_question"]))
-        elif command == "all":
-            for case in DATA["cases"]:
-                review(case)
-        else:
-            found = False
-            for case in DATA["cases"]:
-                if str(case["id"]) == command:
-                    review(case)
-                    found = True
-            if not found:
-                print("Type a paper number from 1 to " + str(len(DATA["cases"])) + ", all, search or quit.")
-    except NotImplementedError as error:
-        print("Not ready yet:", error)
-    except (ValueError, ConnectionError) as error:
-        print("Sorry, that did not work. Please try again.", error)
+        with open(path, encoding="utf-8") as file:
+            data = json.load(file)
+    except FileNotFoundError:
+        raise ValueError(f"There is no file {path}.")
+    except json.JSONDecodeError as error:
+        raise ValueError(f"{path} is not valid JSON: {error.msg}, on line {error.lineno}.")
+    if isinstance(data, dict):
+        data = [data]
+    if not isinstance(data, list):
+        raise ValueError(f"{path} must hold a list of requests.")
+    requests = []
+    for request in data:
+        if isinstance(request, dict) and isinstance(request.get("question"), str) and request["question"].strip():
+            requests.append(request)
+    if not requests:
+        raise ValueError(f'{path} has no request with a "question".')
+    return requests
+
+
+def paper_key(paper):
+    """Returns the arXiv ID of the paper without its version, so that v1 and v2 count as one paper."""
+    return re.sub(r"v\d+$", "", paper["arxiv_id"]) or paper["link"]
+
+
+def arxiv_answers():
+    """True if arXiv can be reached right now."""
+    # arxiv_api gives the same answer for "arXiv has no such paper" and for "arXiv did not answer":
+    # nothing. Looking up a paper that certainly exists tells the two apart, so that a real paper
+    # is not called fake only because the network was down.
+    return arxiv_api.verify_doi(KNOWN_PAPER) is not None
+
+
+def has_word(word, text):
+    """True if the word starts a word of the text (so "fog" is found in "foggy")."""
+    return re.search(r"\b" + re.escape(word), text) is not None
+
+
+def match_score(paper, queries):
+    """Returns how well the paper's own words match the search: a higher number is a better match."""
+    title = paper["title"].lower()
+    text = title + " " + paper["abstract"].lower()
+    words = []
+    score = 0
+    for query in queries:
+        # A paper that has every word of a query is what that query was written to find.
+        if all(has_word(word, text) for word in query.split()):
+            score += 2
+        for word in query.split():
+            if word not in words:
+                words.append(word)
+    for word in words:
+        # A search word in the title says more than one somewhere in the abstract.
+        if has_word(word, title):
+            score += 1
+    return score
+
+
+def order_key(paper):
+    """Papers are put in order by how well they cover the question, then by how well they match the search."""
+    return (paper["score"], paper["match"])
+
+
+def judge(paper, question, parts):
+    """Checks the paper against the question, and writes the result into the paper."""
+    names = [part["name"] for part in parts]
+    paper["strengths"] = coverage(paper["title"], paper["abstract"], parts)
+    covered = [name for name, strength in zip(names, paper["strengths"]) if strength > 0]
+    missed = [name for name, strength in zip(names, paper["strengths"]) if strength == 0]
+    # A paper fits when its own title and abstract are about the parts of the question. With three
+    # parts, one may be missing: few papers cover everything, and two out of three is still worth reading.
+    allowed_missing = 1 if len(parts) >= 3 else 0
+    if not covered or len(missed) > allowed_missing:
+        paper["fits"] = False
+        paper["reason"] = "Its title and abstract say nothing about " + ", ".join(missed) + "."
+        return
+    # The words alone can mislead: a word can have another meaning, or the paper can be from another
+    # field that uses the same words. So the screener reads the abstract and has the last say.
+    try:
+        answer = screen(paper["numbered_abstract"], question, "")
+    except ValueError:
+        answer = None
+    if not isinstance(answer, dict) or "decision" not in answer:
+        # A paper that can't be judged is not shown as a good match.
+        paper["fits"] = False
+        paper["reason"] = "LitScout could not judge this paper."
+        return
+    paper["fits"] = str(answer["decision"]).strip().lower() == "include"
+    if not paper["fits"]:
+        paper["reason"] = str(answer.get("reason", "The screener left it out."))
+    elif missed:
+        paper["reason"] = "It covers " + ", ".join(covered) + ", but says nothing about " + ", ".join(missed) + "."
+    else:
+        paper["reason"] = "It covers every part of your question: " + ", ".join(covered) + "."
+
+
+def judge_new(pool, question, parts, queries):
+    """Screens the papers of the pool that have not been screened yet, best word match first."""
+    new_papers = [paper for paper in pool.values() if "fits" not in paper]
+    for paper in new_papers:
+        paper["match"] = match_score(paper, queries)
+    new_papers.sort(key=lambda paper: paper["match"], reverse=True)
+    for paper in new_papers[:MAX_SCREENED]:
+        judge(paper, question, parts)
+
+
+def clean_query(query):
+    """Returns the query as plain words in small letters."""
+    # arxiv_api sends every word of a query to arXiv as it is. Punctuation, and a hyphen inside a
+    # word ("self-driving"), make arXiv find nothing, so only letters and digits are kept.
+    return " ".join(re.findall(r"[a-z0-9]+", query.lower()))
+
+
+def collect(pool, query, max_results):
+    """Adds the papers that arXiv finds for the query to the pool. Returns how many were new."""
+    papers = arxiv_api.search_arxiv(query, max_results)
+    if not papers:
+        # arxiv_api gives an empty list for "no such papers" and also for "arXiv took too long".
+        # A search took about 15 seconds when this was written, which is where arxiv_api stops waiting.
+        # arXiv keeps the answer of a search for a while, so asking once more is usually quick.
+        papers = arxiv_api.search_arxiv(query, max_results)
+    added = 0
+    for paper in papers:
+        if paper_key(paper) not in pool:
+            pool[paper_key(paper)] = paper
+            added += 1
+    say(f'  arXiv search "{query}": {added} new papers')
+    return added
+
+
+def search_answers():
+    """True if arXiv answers a search right now."""
+    # A search for two very common words always has results. If it comes back empty, arXiv is not
+    # answering searches (it limits how many requests one computer may send), and "no papers" would
+    # be a wrong thing to tell the researcher.
+    return len(arxiv_api.search_arxiv("neural network", 1)) > 0
+
+
+def count_fitting(pool):
+    return len([paper for paper in pool.values() if paper.get("fits")])
+
+
+def part_queries(parts, queries):
+    """Returns extra queries, made from the words of the parts of the question."""
+    # The queries of the search tool are sometimes too wide ("large model"). A query that takes the
+    # main word of every part asks for exactly the papers that cover the whole question.
+    if len(parts) < 2:
+        # The ranker could not split the question. Its longer words are then the only search there is.
+        return [clean_query(" ".join(parts[0]["words"][:3]))] if parts and parts[0]["words"] and not queries else []
+    firsts = [part["words"][0] for part in parts]
+    extra = [" ".join(firsts), firsts[0] + " " + firsts[-1]]
+    if len(parts[-1]["words"]) > 1:
+        extra.append(firsts[0] + " " + parts[-1]["words"][1])
+    new_queries = []
+    for query in extra:
+        query = clean_query(query)
+        if query and query not in queries and query not in new_queries:
+            new_queries.append(query)
+    return new_queries
+
+
+def search_queries(question):
+    """Returns the queries of the search tool, or [] if the tool has none to give."""
+    try:
+        queries = build_queries(question)
+    except (NotImplementedError, ValueError):
+        # Without the search tool the run still goes on: part_queries() builds queries from the
+        # parts of the question, so the researcher still gets papers.
+        return []
+    usable = []
+    if isinstance(queries, list):
+        for query in queries:
+            if not isinstance(query, str):
+                continue
+            query = clean_query(query)
+            # The search tool promises queries of two to four words. Now and then the LLM gives it a
+            # whole sentence instead ("how do self driving cars see ..."). arXiv must find every word
+            # of a query in a paper, so a sentence finds nothing, and such a query is left out.
+            if 2 <= len(query.split()) <= 4 and query not in usable:
+                usable.append(query)
+    # The search tool is asked for three to five queries. Every query is one request to arXiv,
+    # and arXiv turns requests away when they come too fast, so no more than five are used.
+    return usable[:5]
+
+
+def wider_queries(queries):
+    """Returns shorter queries, for when the first search found too few papers that fit."""
+    wider = []
+    counts = {}
+    for query in queries:
+        words = query.split()
+        # A query with fewer words finds more papers.
+        if len(words) > 2 and " ".join(words[:2]) not in queries + wider:
+            wider.append(" ".join(words[:2]))
+        for word in words:
+            counts[word] = counts.get(word, 0) + 1
+    # The word that most queries share is the topic of the question. It is the widest search that
+    # still stays on the topic, so it is tried last.
+    if counts:
+        topic = max(counts, key=counts.get)
+        if topic not in queries + wider:
+            wider.append(topic)
+    return wider
+
+
+def check_citations(entries, question, parts, pool):
+    """Checks each paper that was recommended to the researcher. Returns one report (a dict) for each."""
+    reports = []
+    if not isinstance(entries, list):
+        entries = []
+    arxiv_is_up = None
+    for entry in entries:
+        given_title = ""
+        doi = entry
+        if isinstance(entry, dict):
+            doi = entry.get("doi")
+            given_title = entry.get("title") if isinstance(entry.get("title"), str) else ""
+        report = {"given": str(doi), "status": "", "note": "", "paper": None}
+        reports.append(report)
+        arxiv_id = arxiv_api.extract_arxiv_id(doi)
+        if not arxiv_id:
+            report["status"] = "broken"
+            report["note"] = "This is not an arXiv DOI, so there is no paper to find. The DOI is broken."
+            continue
+        paper = arxiv_api.verify_doi(doi)
+        if paper is None:
+            if arxiv_is_up is None:
+                arxiv_is_up = arxiv_answers()
+            if arxiv_is_up:
+                report["status"] = "broken"
+                report["note"] = f"arXiv has no paper with the ID {arxiv_id}. The DOI is broken: no paper exists."
+            else:
+                report["status"] = "unchecked"
+                report["note"] = "arXiv did not answer, so this DOI could not be checked. Please try again later."
+            continue
+        # The title and the abstract always come from arXiv: what the researcher was told may be wrong.
+        if given_title:
+            alike = difflib.SequenceMatcher(None, given_title.lower(), paper["title"].lower()).ratio()
+            if alike < 0.6:
+                report["note"] = f'The title you were given ("{given_title}") is not the title of this paper on arXiv. '
+        paper = pool.setdefault(paper_key(paper), paper)
+        paper["recommended"] = True
+        if "fits" not in paper:
+            judge(paper, question, parts)
+        report["paper"] = paper
+        report["status"] = "fits" if paper["fits"] else "unfit"
+    return reports
+
+
+def rank(pool, queries):
+    """Returns the papers to show, best match first: the ones that fit, filled up to MIN_RANKED if needed."""
+    judged = [paper for paper in pool.values() if "fits" in paper]
+    weights = part_weights([paper["strengths"] for paper in judged])
+    for paper in judged:
+        paper["match"] = match_score(paper, queries)
+        paper["score"] = total_score(paper["strengths"], weights)
+    fitting = sorted([paper for paper in judged if paper["fits"]], key=order_key, reverse=True)
+    shown = fitting[:MAX_RANKED]
+    # A recommended paper that fits always goes into the ranking, also when it is below the cut.
+    for paper in fitting[MAX_RANKED:]:
+        if paper.get("recommended"):
+            shown.append(paper)
+    if len(shown) < MIN_RANKED:
+        # Too few papers fit. The closest of the others fill the list, and each one is marked as a
+        # weaker match so the researcher knows the difference.
+        others = sorted([paper for paper in judged if not paper["fits"] and not paper.get("recommended")],
+                        key=order_key, reverse=True)
+        for paper in others[:MIN_RANKED - len(shown)]:
+            paper["weaker"] = True
+            shown.append(paper)
+    return shown
+
+
+def describe(position, paper):
+    """Prints one ranked paper. Every statement about the paper is made from its own abstract."""
+    paper_text = paper["numbered_abstract"]
+    say(f"\n{position}. {paper['title']}")
+    say(f"   Link: {paper['link']}")
+    if paper.get("recommended"):
+        say("   This paper was recommended to you.")
+    if paper.get("weaker"):
+        say(f"   Weaker match: {paper['reason']}")
+    else:
+        say(f"   Why it fits: {paper['reason']}")
+    # Each tool is tried on its own: if one of them fails on this paper, the others are still shown.
+    # A tool can fail in two ways, by raising ValueError or by returning nothing, so both are checked.
+    try:
+        explained = explain(paper_text, AUDIENCE)
+    except ValueError:
+        explained = None
+    if isinstance(explained, dict) and explained.get("explanation") and explained.get("quote"):
+        say(f"   Why read it: {explained['explanation']}")
+        say(f'   Evidence from the abstract: "{explained["quote"]}"')
+    try:
+        summary = summarize(paper_text)
+    except ValueError:
+        summary = None
+    if isinstance(summary, str) and summary.strip():
+        say("   Key points:")
+        for line in summary.splitlines():
+            say("   " + line)
+    try:
+        details = extract(paper_text)
+    except ValueError:
+        details = None
+    if isinstance(details, dict):
+        for key in ["task", "data", "method", "results"]:
+            if isinstance(details.get(key), dict) and details[key].get("value"):
+                say(f"   {key.capitalize()}: {details[key]['value']}")
+
+
+def answer_request(request):
+    spoken = " ".join(request["question"].split())
+    say("=" * 78)
+    say(f"You asked: {spoken}")
+    question = clean_question(spoken)
+    say(f"Research question: {question}")
+    parts = question_parts(question)
+    for part in parts:
+        say(f"Part of the question: {part['name']} (words: {', '.join(part['words'])})")
+    tool_queries = search_queries(question)
+    extra_queries = part_queries(parts, tool_queries)
+    queries = tool_queries + extra_queries
+    say(f"Search queries: {tool_queries}")
+
+    pool = {}
+    entries = request.get("papers") or []
+    if entries:
+        say("\nChecking the papers that were recommended to you ...")
+    reports = check_citations(entries, question, parts, pool)
+
+    say("\nSearching arXiv ...")
+    found = 0
+    for query in tool_queries:
+        found += collect(pool, query, PER_QUERY)
+    judge_new(pool, question, parts, queries)
+    # The extra queries are sent only when the search tool's own queries did not bring in enough
+    # papers that fit: every search is slow, and arXiv limits how many may be sent.
+    if count_fitting(pool) < MIN_RANKED:
+        for query in extra_queries:
+            found += collect(pool, query, PER_QUERY)
+        judge_new(pool, question, parts, queries)
+    if found == 0 and not search_answers():
+        raise ConnectionError("arXiv is not answering searches right now. It may be limiting requests: "
+                              "wait a few minutes and try again.")
+    for query in wider_queries(queries):
+        if count_fitting(pool) >= MIN_RANKED:
+            break
+        # A wider search brings in more papers of other subjects, so more of them are read.
+        if collect(pool, query, PER_QUERY * 2):
+            judge_new(pool, question, parts, queries)
+
+    shown = rank(pool, queries)
+
+    if reports:
+        say("\nPAPERS RECOMMENDED TO YOU")
+        for report in reports:
+            paper = report["paper"]
+            say(f"\n- {report['given']}")
+            if report["status"] in ("broken", "unchecked"):
+                say("  " + report["note"])
+            elif report["status"] == "fits":
+                say(f"  Real paper: {paper['title']} ({paper['link']})")
+                say(f"  {report['note']}It fits your question, so it is in the ranking below as number {shown.index(paper) + 1}.")
+            else:
+                say(f"  Real paper: {paper['title']} ({paper['link']})")
+                say(f"  {report['note']}It does not fit your question, so it is left out. {paper['reason']}")
+
+    say("\nRANKED PAPERS (best match first)")
+    if not shown:
+        say("No papers were found on arXiv for this question.")
+    for position, paper in enumerate(shown, start=1):
+        describe(position, paper)
+    say()
 
 
 def main():
-    print("LitScout. Research question: " + DATA["research_question"])
-    print("Type a paper number, all, search, or quit.")
-    while True:
-        command = input("\n> ").strip().lower()
-        if command in ("quit", "exit"):
-            break
-        if command:
-            run(command)
+    # Titles on arXiv have letters and symbols that a Windows terminal can't always print.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    paths = sys.argv[1:]
+    if not paths:
+        paths = [input("Path to the request file (JSON): ").strip()]
+    for path in paths:
+        try:
+            requests = load_requests(path)
+        except ValueError as error:
+            say(str(error))
+            continue
+        for request in requests:
+            try:
+                answer_request(request)
+            except ValueError as error:
+                say(f"Sorry, that did not work. Please try again. {error}")
+            except ConnectionError as error:
+                say(f"Sorry, arXiv or Ollama could not be reached. {error}")
 
 
 if __name__ == "__main__":

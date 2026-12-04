@@ -1,0 +1,12 @@
+[
+  {
+    "question": "so, like, how do transformers handle, umm, very long documents?",
+    "papers": [
+      "10.48550/arXiv.2004.05150",
+      {
+        "doi": "10.48550/arXiv.2007.14062",
+        "title": "Big Bird: Transformers for Longer Sequences"
+      }
+    ]
+  }
+]

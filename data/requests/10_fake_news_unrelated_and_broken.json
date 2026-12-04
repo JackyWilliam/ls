@@ -1,0 +1,13 @@
+[
+  {
+    "question": "what are, you know, the best ways to detect fake news on social media, like, automatically?",
+    "papers": [
+      {
+        "doi": "10.48550/arXiv.1512.03385",
+        "title": "A survey of fake news detection",
+        "abstract": "We survey methods that detect fake news."
+      },
+      "10.48550/arXiv.9912.00001"
+    ]
+  }
+]
