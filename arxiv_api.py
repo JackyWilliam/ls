@@ -12,6 +12,10 @@ ATOM_NS = {"atom": "http://www.w3.org/2005/Atom"}
 _LAST_REQUEST_TIME = 0.0
 
 
+class ArxivAPIError(RuntimeError):
+    """Raised when the arXiv API fails due to timeout, HTTP 429, or network error."""
+
+
 def format_numbered_abstract(abstract: str) -> str:
     """Split a plain abstract into [S1], [S2], ... lines for summarizer/explainer."""
     clean = " ".join(abstract.split())
@@ -70,37 +74,51 @@ def _parse_entry(entry: ET.Element) -> dict | None:
     }
 
 
-def _fetch_xml(params: dict) -> ET.Element | None:
-    """Send a GET request to the arXiv API with rate-limiting and 429 retries."""
+def _fetch_xml(params: dict, timeout: int = 30, max_retries: int = 4) -> ET.Element:
+    """Send a GET request to the arXiv API with rate-limiting, timeout, and retries.
+
+    Raises ArxivAPIError if all attempts fail.
+    """
     global _LAST_REQUEST_TIME
     url = f"{ARXIV_API_URL}?{urllib.parse.urlencode(params)}"
     req = urllib.request.Request(url, headers={"User-Agent": "LitScout/1.0"})
 
-    for attempt in range(3):
+    last_error = None
+    for attempt in range(max_retries):
         elapsed = time.time() - _LAST_REQUEST_TIME
         if elapsed < 3.0:
             time.sleep(3.0 - elapsed)
 
         try:
             _LAST_REQUEST_TIME = time.time()
-            with urllib.request.urlopen(req, timeout=15) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = resp.read()
             return ET.fromstring(data)
         except urllib.error.HTTPError as e:
-            if e.code == 429 and attempt < 2:
-                time.sleep(5.0 * (attempt + 1))
+            last_error = e
+            if e.code in (429, 500, 502, 503, 504) and attempt < max_retries - 1:
+                retry_after = e.headers.get("Retry-After") if e.headers else None
+                wait = float(retry_after) if retry_after and retry_after.isdigit() else 5.0 * (attempt + 1)
+                time.sleep(wait)
                 continue
-            return None
-        except Exception:
-            return None
-    return None
+            raise ArxivAPIError(f"arXiv API HTTP {e.code}: {e.reason}") from e
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            last_error = e
+            if attempt < max_retries - 1:
+                time.sleep(3.0 * (attempt + 1))
+                continue
+            raise ArxivAPIError(f"arXiv API request failed after {max_retries} tries: {e}") from e
+        except ET.ParseError as e:
+            raise ArxivAPIError(f"arXiv API returned invalid XML: {e}") from e
+
+    raise ArxivAPIError(f"arXiv API failed after {max_retries} tries: {last_error}")
 
 
 def verify_doi(paper_input) -> dict | None:
     """Verify a user-supplied paper (DOI string or dict with 'doi') against arXiv.
 
-    Returns a standardized paper dict with accurate arXiv metadata if real,
-    or None if the DOI is broken / paper does not exist.
+    Returns a standardized paper dict if real, or None if the DOI is invalid / not found.
+    Raises ArxivAPIError if the arXiv API request itself fails.
     """
     if isinstance(paper_input, dict):
         raw_doi = paper_input.get("doi", "")
@@ -114,9 +132,6 @@ def verify_doi(paper_input) -> dict | None:
         return None
 
     root = _fetch_xml({"id_list": arxiv_id})
-    if root is None:
-        return None
-
     entry = root.find("atom:entry", ATOM_NS)
     if entry is None:
         return None
@@ -125,7 +140,11 @@ def verify_doi(paper_input) -> dict | None:
 
 
 def search_arxiv(query: str, max_results: int = 15) -> list[dict]:
-    """Search arXiv for papers matching the query string."""
+    """Search arXiv for papers matching the query string.
+
+    Returns a list of paper dicts (empty list if genuinely no matches).
+    Raises ArxivAPIError if the arXiv API request itself fails.
+    """
     words = query.split()
     if not words:
         return []
@@ -136,8 +155,6 @@ def search_arxiv(query: str, max_results: int = 15) -> list[dict]:
         "start": 0,
         "max_results": max_results,
     })
-    if root is None:
-        return []
 
     papers = []
     for entry in root.findall("atom:entry", ATOM_NS):
