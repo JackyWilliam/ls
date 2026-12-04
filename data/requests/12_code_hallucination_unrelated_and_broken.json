@@ -1,0 +1,13 @@
+[
+    {
+      "question": "like, what methods actually reduce, uh, code hallucinations when large language models generate Python programs, you know?",
+      "papers": [
+        {
+          "doi": "10.48550/arXiv.1706.03762",
+          "title": "Eliminating code hallucinations in Python generation",
+          "abstract": "We propose a method to reduce code hallucinations in large language models."
+        },
+        "10.48550/arXiv.9912.00002"
+      ]
+    }
+  ]
