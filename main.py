@@ -42,8 +42,6 @@ MAX_SCREENED = 30   # the screener reads at most this many new papers in one rou
 # of every paper ("... when it snows"), also for papers that say nothing about it.
 AUDIENCE = "a researcher from another field"
 
-# "Attention Is All You Need": a paper that is certain to exist. See arxiv_answers().
-KNOWN_PAPER = "10.48550/arXiv.1706.03762"
 
 
 def say(text=""):
@@ -77,14 +75,6 @@ def load_requests(path):
 def paper_key(paper):
     """Returns the arXiv ID of the paper without its version, so that v1 and v2 count as one paper."""
     return re.sub(r"v\d+$", "", paper["arxiv_id"]) or paper["link"]
-
-
-def arxiv_answers():
-    """True if arXiv can be reached right now."""
-    # arxiv_api gives the same answer for "arXiv has no such paper" and for "arXiv did not answer":
-    # nothing. Looking up a paper that certainly exists tells the two apart, so that a real paper
-    # is not called fake only because the network was down.
-    return arxiv_api.verify_doi(KNOWN_PAPER) is not None
 
 
 def has_word(word, text):
@@ -142,6 +132,14 @@ def judge(paper, question, parts):
         paper["reason"] = "LitScout could not judge this paper."
         return
     paper["fits"] = str(answer["decision"]).strip().lower() == "include"
+    if not paper["fits"] and paper.get("recommended") and not missed:
+        # The screener says no to some papers that plainly fit: asked five times about "Big Bird:
+        # Transformers for Longer Sequences" for a question on transformers and long documents, it
+        # said exclude five times. For a paper from the search that costs little, because there are
+        # other papers. For a recommended paper it would tell the researcher that a good paper does
+        # not fit. So a recommended paper is kept when its own title and abstract cover every part
+        # of the question. A paper on another subject does not cover every part, so it is still left out.
+        paper["fits"] = True
     if not paper["fits"]:
         paper["reason"] = str(answer.get("reason", "The screener left it out."))
     elif missed:
@@ -167,29 +165,24 @@ def clean_query(query):
     return " ".join(re.findall(r"[a-z0-9]+", query.lower()))
 
 
-def collect(pool, query, max_results):
-    """Adds the papers that arXiv finds for the query to the pool. Returns how many were new."""
-    papers = arxiv_api.search_arxiv(query, max_results)
-    if not papers:
-        # arxiv_api gives an empty list for "no such papers" and also for "arXiv took too long".
-        # A search took about 15 seconds when this was written, which is where arxiv_api stops waiting.
-        # arXiv keeps the answer of a search for a while, so asking once more is usually quick.
-        papers = arxiv_api.search_arxiv(query, max_results)
-    added = 0
-    for paper in papers:
-        if paper_key(paper) not in pool:
-            pool[paper_key(paper)] = paper
-            added += 1
-    say(f'  arXiv search "{query}": {added} new papers')
-    return added
-
-
-def search_answers():
-    """True if arXiv answers a search right now."""
-    # A search for two very common words always has results. If it comes back empty, arXiv is not
-    # answering searches (it limits how many requests one computer may send), and "no papers" would
-    # be a wrong thing to tell the researcher.
-    return len(arxiv_api.search_arxiv("neural network", 1)) > 0
+def collect(pool, queries, max_results):
+    """Adds the papers that arXiv finds for the queries to the pool. Returns False if arXiv stopped answering."""
+    for query in queries:
+        try:
+            papers = arxiv_api.search_arxiv(query, max_results)
+        except arxiv_api.ArxivAPIError as error:
+            # arxiv_api has already waited and tried again by itself. arXiv limits how many requests
+            # one computer may send, so more searches now would only keep that limit on for longer:
+            # the search stops here and the run goes on with the papers found so far.
+            say(f'  arXiv search "{query}": no answer from arXiv ({error})')
+            return False
+        added = 0
+        for paper in papers:
+            if paper_key(paper) not in pool:
+                pool[paper_key(paper)] = paper
+                added += 1
+        say(f'  arXiv search "{query}": {added} new papers')
+    return True
 
 
 def count_fitting(pool):
@@ -264,7 +257,6 @@ def check_citations(entries, question, parts, pool):
     reports = []
     if not isinstance(entries, list):
         entries = []
-    arxiv_is_up = None
     for entry in entries:
         given_title = ""
         doi = entry
@@ -278,16 +270,16 @@ def check_citations(entries, question, parts, pool):
             report["status"] = "broken"
             report["note"] = "This is not an arXiv DOI, so there is no paper to find. The DOI is broken."
             continue
-        paper = arxiv_api.verify_doi(doi)
+        try:
+            paper = arxiv_api.verify_doi(doi)
+        except arxiv_api.ArxivAPIError:
+            # "No answer" is not "no paper": saying broken here could call a real paper fake.
+            report["status"] = "unchecked"
+            report["note"] = "arXiv did not answer, so this DOI could not be checked. Please try again later."
+            continue
         if paper is None:
-            if arxiv_is_up is None:
-                arxiv_is_up = arxiv_answers()
-            if arxiv_is_up:
-                report["status"] = "broken"
-                report["note"] = f"arXiv has no paper with the ID {arxiv_id}. The DOI is broken: no paper exists."
-            else:
-                report["status"] = "unchecked"
-                report["note"] = "arXiv did not answer, so this DOI could not be checked. Please try again later."
+            report["status"] = "broken"
+            report["note"] = f"arXiv has no paper with the ID {arxiv_id}. The DOI is broken: no paper exists."
             continue
         # The title and the abstract always come from arXiv: what the researcher was told may be wrong.
         if given_title:
@@ -386,25 +378,24 @@ def answer_request(request):
     reports = check_citations(entries, question, parts, pool)
 
     say("\nSearching arXiv ...")
-    found = 0
-    for query in tool_queries:
-        found += collect(pool, query, PER_QUERY)
+    recommended = len(pool)
+    arxiv_is_answering = collect(pool, tool_queries, PER_QUERY)
     judge_new(pool, question, parts, queries)
     # The extra queries are sent only when the search tool's own queries did not bring in enough
     # papers that fit: every search is slow, and arXiv limits how many may be sent.
-    if count_fitting(pool) < MIN_RANKED:
-        for query in extra_queries:
-            found += collect(pool, query, PER_QUERY)
+    if arxiv_is_answering and count_fitting(pool) < MIN_RANKED:
+        arxiv_is_answering = collect(pool, extra_queries, PER_QUERY)
         judge_new(pool, question, parts, queries)
-    if found == 0 and not search_answers():
-        raise ConnectionError("arXiv is not answering searches right now. It may be limiting requests: "
-                              "wait a few minutes and try again.")
     for query in wider_queries(queries):
-        if count_fitting(pool) >= MIN_RANKED:
+        if not arxiv_is_answering or count_fitting(pool) >= MIN_RANKED:
             break
         # A wider search brings in more papers of other subjects, so more of them are read.
-        if collect(pool, query, PER_QUERY * 2):
-            judge_new(pool, question, parts, queries)
+        arxiv_is_answering = collect(pool, [query], PER_QUERY * 2)
+        judge_new(pool, question, parts, queries)
+    if not arxiv_is_answering and len(pool) == recommended:
+        # Not one search was answered. "No papers were found" would be untrue, so the run stops.
+        raise ConnectionError("arXiv is not answering searches right now. It may be limiting requests: "
+                              "wait a few minutes and try again.")
 
     shown = rank(pool, queries)
 
@@ -423,6 +414,8 @@ def answer_request(request):
                 say(f"  {report['note']}It does not fit your question, so it is left out. {paper['reason']}")
 
     say("\nRANKED PAPERS (best match first)")
+    if not arxiv_is_answering:
+        say("Note: arXiv stopped answering during the search, so this list comes from fewer searches than planned.")
     if not shown:
         say("No papers were found on arXiv for this question.")
     for position, paper in enumerate(shown, start=1):
@@ -447,7 +440,7 @@ def main():
                 answer_request(request)
             except ValueError as error:
                 say(f"Sorry, that did not work. Please try again. {error}")
-            except ConnectionError as error:
+            except (ConnectionError, arxiv_api.ArxivAPIError) as error:
                 say(f"Sorry, arXiv or Ollama could not be reached. {error}")
 
 
