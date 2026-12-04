@@ -24,7 +24,8 @@ instruction = 'You are a research assistant who writes search queries for a data
 'find its key elements: the main topics a relevant paper must cover. Most questions have two or three key elements. Create a list of synonyms ' \
 'for these for these key elements. Then write five search queries. Each query must contain exactly one word from the list of synonyms for ' \
 'every key element, so a query has as many words as the question has key elements. Across the five queries, use different words for the same key' \
-' element so that together they find papers that describe the same topic in different ways.'
+' element so that together they find papers that describe the same topic in different ways. Do not include filler words such as um, uh, umm, or' \
+' "you know" in any search queries'
 
 context = 'A paper is found by a query only if its title or abstract contains every word of that query, ' \
 'so every extra or uncommon word causes papers to be missed. Choose each word the way researchers write ' \
@@ -78,7 +79,7 @@ def build_queries(research_question):
             valid_query_list = True   #turns validation bool to true. loop turns back false if entry is empty or not a string
 
             for entry in query_list:
-                if type(entry) != str or len(entry) == 0:
+                if type(entry) != str or len(entry) == 0 or (entry.count(" ") >= 4 and entry.count(" ") >= 1):
                     valid_query_list = False
 
         if not valid_query_list:
