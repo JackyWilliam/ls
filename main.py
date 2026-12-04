@@ -42,6 +42,9 @@ MAX_SCREENED = 30   # the screener reads at most this many new papers in one rou
 # of every paper ("... when it snows"), also for papers that say nothing about it.
 AUDIENCE = "a researcher from another field"
 
+# The screener is strict when it is given criteria and loose when it is not. Both are used: see judge().
+STRICT_CRITERIA = ("Include only papers whose own subject is what the research question asks about. "
+                   "Exclude papers that only share a word with the question, such as a name or an acronym.")
 
 
 def say(text=""):
@@ -103,8 +106,19 @@ def match_score(paper, queries):
 
 
 def order_key(paper):
-    """Papers are put in order by how well they cover the question, then by how well they match the search."""
-    return (paper["score"], paper["match"])
+    """Papers that passed the strict screening come first, then by how well they cover the question."""
+    return (paper.get("strict", False), paper["score"], paper["match"])
+
+
+def ask_screener(paper, question, criteria):
+    """Returns the screener's answer with the decision in small letters, or None if it gave no usable answer."""
+    try:
+        answer = screen(paper["numbered_abstract"], question, criteria)
+    except ValueError:
+        return None
+    if not isinstance(answer, dict) or "decision" not in answer:
+        return None
+    return {"decision": str(answer["decision"]).strip().lower(), "reason": str(answer.get("reason", ""))}
 
 
 def judge(paper, question, parts):
@@ -116,32 +130,44 @@ def judge(paper, question, parts):
     # A paper fits when its own title and abstract are about the parts of the question. With three
     # parts, one may be missing: few papers cover everything, and two out of three is still worth reading.
     allowed_missing = 1 if len(parts) >= 3 else 0
+    if paper.get("recommended") and len(parts) == 2:
+        # A recommended paper gets one more chance: someone already judged it to be relevant, and its
+        # authors may use other words than the ones the ranker listed. With one of two parts covered
+        # it still goes to the screener. A paper from another field covers neither part.
+        allowed_missing = 1
     if not covered or len(missed) > allowed_missing:
         paper["fits"] = False
         paper["reason"] = "Its title and abstract say nothing about " + ", ".join(missed) + "."
         return
-    # The words alone can mislead: a word can have another meaning, or the paper can be from another
-    # field that uses the same words. So the screener reads the abstract and has the last say.
-    try:
-        answer = screen(paper["numbered_abstract"], question, "")
-    except ValueError:
-        answer = None
-    if not isinstance(answer, dict) or "decision" not in answer:
-        # A paper that can't be judged is not shown as a good match.
-        paper["fits"] = False
-        paper["reason"] = "LitScout could not judge this paper."
-        return
-    paper["fits"] = str(answer["decision"]).strip().lower() == "include"
-    if not paper["fits"] and paper.get("recommended") and not missed:
-        # The screener says no to some papers that plainly fit: asked five times about "Big Bird:
-        # Transformers for Longer Sequences" for a question on transformers and long documents, it
-        # said exclude five times. For a paper from the search that costs little, because there are
-        # other papers. For a recommended paper it would tell the researcher that a good paper does
-        # not fit. So a recommended paper is kept when its own title and abstract cover every part
-        # of the question. A paper on another subject does not cover every part, so it is still left out.
+    # The words alone can mislead: a word can have another meaning ("SNOW" as the name of a system).
+    # So the screener reads the abstract. It has two ways of judging, and each one is wrong in its
+    # own way: with criteria it is strict and says no to some papers that plainly fit (five times out
+    # of five for "Big Bird: Transformers for Longer Sequences" on a question about transformers and
+    # long documents); without criteria it is loose and says yes to papers that only share a word.
+    # The strict answer is asked first. A paper that passes it is ranked ahead of the others.
+    answer = ask_screener(paper, question, STRICT_CRITERIA)
+    paper["strict"] = answer is not None and answer["decision"] == "include"
+    if paper["strict"]:
         paper["fits"] = True
+    elif paper.get("recommended") and not missed:
+        # A recommended paper whose own title and abstract cover every part of the question is kept,
+        # whatever the strict screening says: telling the researcher that a good paper does not fit
+        # is the worse mistake. A paper from another field does not cover every part.
+        paper["fits"] = True
+    else:
+        # A paper from the search that fails the strict screening is still shown if the loose
+        # screening accepts it, but below the papers that passed the strict one.
+        loose = ask_screener(paper, question, "")
+        if answer is None and loose is None:
+            # A paper that can't be judged is not shown as a good match.
+            paper["fits"] = False
+            paper["reason"] = "LitScout could not judge this paper."
+            return
+        paper["fits"] = loose is not None and loose["decision"] == "include"
+        if loose is not None and not paper["fits"]:
+            answer = loose
     if not paper["fits"]:
-        paper["reason"] = str(answer.get("reason", "The screener left it out."))
+        paper["reason"] = answer["reason"] if answer and answer["reason"] else "The screener left it out."
     elif missed:
         paper["reason"] = "It covers " + ", ".join(covered) + ", but says nothing about " + ", ".join(missed) + "."
     else:
