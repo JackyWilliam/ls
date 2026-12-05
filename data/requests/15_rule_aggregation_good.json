@@ -1,0 +1,9 @@
+[
+  {
+    "question": "what methods or rules can be used when trying to combine multiple input rankings into a single one?",
+    "papers": [
+      "10.48550/arXiv.2612.04276",
+      {"doi": "10.48550/arXiv.2612.04276", "title": "Characterizations of Sequential Scoring Rules in Rank Aggregation"}
+    ]
+  }
+]
