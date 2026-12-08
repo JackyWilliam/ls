@@ -18,6 +18,9 @@ Who does what:
     llm/ranker.py       splits the question into parts and measures how much of it a paper covers
     llm/screener.py     decides if a paper fits the question
     llm/explainer.py, llm/summarizer.py, llm/details.py    describe a paper from its own abstract
+    llm/chat.py         after the papers are shown, lets the researcher keep talking to LitScout
+    llm/router.py       decides which chat tool a chat message asks for
+    llm/tools/          one file per chat tool: rephrase, summary, add_doi, citations, export
 """
 import difflib
 import json
@@ -25,6 +28,7 @@ import re
 import sys
 
 import arxiv_api
+from llm.chat import start_chat
 from llm.details import extract
 from llm.explainer import explain
 from llm.question import clean_question
@@ -448,6 +452,14 @@ def answer_request(request):
         describe(position, paper)
     say()
 
+    # Everything the chat needs to carry on from here. The chat tools read and change this dict.
+    return {
+        "spoken": spoken,       # the question as the researcher said it (filler words and all)
+        "question": question,   # the cleaned research question
+        "entries": entries,     # the DOIs the researcher gave us (the chat can add more)
+        "papers": shown,        # the ranked papers, best match first
+    }
+
 
 def main():
     # Titles on arXiv have letters and symbols that a Windows terminal can't always print.
@@ -463,7 +475,11 @@ def main():
             continue
         for request in requests:
             try:
-                answer_request(request)
+                state = answer_request(request)
+                # Once the papers are shown, the researcher can keep talking to LitScout:
+                # ask for a summary, change the question, add a DOI, or change the citation style.
+                # answer_request is handed to the chat so the "rephrase" tool can run the search again.
+                start_chat(state, answer_request)
             except ValueError as error:
                 say(f"Sorry, that did not work. Please try again. {error}")
             except (ConnectionError, arxiv_api.ArxivAPIError) as error:

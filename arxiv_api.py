@@ -64,6 +64,17 @@ def _parse_entry(entry: ET.Element) -> dict | None:
     arxiv_id = extract_arxiv_id(link) or ""
     base_id = re.sub(r"v\d+$", "", arxiv_id)
     doi = f"10.48550/arXiv.{base_id}" if base_id else ""
+
+    # The authors and the year are needed to write citations (APA, MLA, Chicago).
+    # Each <author> holds a <name> such as "Jane Doe". <published> starts with the year: "2017-06-12T...".
+    authors = []
+    for author_el in entry.findall("atom:author", ATOM_NS):
+        name_el = author_el.find("atom:name", ATOM_NS)
+        if name_el is not None and (name_el.text or "").strip():
+            authors.append(" ".join(name_el.text.split()))
+    published_el = entry.find("atom:published", ATOM_NS)
+    year = (published_el.text or "")[:4] if published_el is not None else ""
+
     return {
         "title": title,
         "abstract": abstract,
@@ -71,6 +82,8 @@ def _parse_entry(entry: ET.Element) -> dict | None:
         "link": link,
         "doi": doi,
         "arxiv_id": arxiv_id,
+        "authors": authors,
+        "year": year,
     }
 
 
