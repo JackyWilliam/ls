@@ -148,15 +148,14 @@ earlier three-area workspace, with the same content in each part).
      rewritten in place and the chat shows a one-line note instead of the whole summary again;
    - Export -> `export` with a file name typed on the summary card (the router also accepts one);
    - Copy buttons on every reply, on the summary and on each reference (browser only, no backend call);
-   - Compare selected (two or more ticked) -> a new `/api/research` with `mode: "compare"`,
-     `question` = the session's `spoken` (the same text `rephrase` starts from; `answer_request`
-     cleans it again), `papers` = the session's `entries` (including DOIs added in the chat, as
-     `rephrase` does), and `selected_papers` as the ticked papers' DOIs (`main.choose_papers` matches
-     an arXiv ID only with its version, such as `2006.11239v2`; a DOI has none). As in the CLI this runs the whole search
-     again and starts a new session; the button asks for a second click and says so first. If the new ranking no longer
-     holds two of the ticked papers, `answer_request` only prints that; the page shows the new
-     results as they come back. The comparison (or the reason there is none) comes from `analysis`,
-     with P1, P2 ... listed as the selected papers' titles.
+   - Compare selected (two or more ticked) -> the chat's `follow_up` tool with the message
+     "compare papers 1 and 3" (the ticked papers' current ranks). Since `634a0c5` the CLI chat compares
+     papers of the current ranking this way, without a new search; the reply lists P1, P2 ... as ranked
+     papers and the shared findings, differences, methods and gaps with their evidence. (The older
+     request-start `mode: "compare"` still works through `/api/research` and is shown from `analysis`,
+     but the page no longer uses it: it reran the search and often lost the selected papers.)
+   - A summary card is active (style menu, export) only while the server still holds that summary: a
+     new search from the chat clears it, so older cards become read-only.
 
 ### States
 

@@ -44,7 +44,7 @@ been tested.
 | Summary | `run_tool` with `summary` |
 | Citation style menu (on the summary) | `run_tool` with `citations` |
 | Export .txt (on the summary) | `run_tool` with `export` and the file name you type (saved in the folder `web_server.py` was started from) |
-| Compare selected | `main.answer_request` with `"mode": "compare"` and `"selected_papers"` |
+| Compare (ticked papers) | `run_tool` with `follow_up` and "compare papers 1 and 3", as in the command-line chat |
 | New research | clears the server's session; LitScout keeps no history |
 
 Everything the command line prints about a search is also returned by `main.answer_request` (paper
