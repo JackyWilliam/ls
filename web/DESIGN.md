@@ -133,10 +133,12 @@ earlier three-area workspace, with the same content in each part).
    title, authors and year, arXiv link, "Recommended to you" when `recommended`, "Weaker match" when
    `weaker`, and the reason ("Why it fits" or "Weaker match"). A checkbox per paper selects it for
    comparison. Clicking a paper opens the paper panel: link, DOI, reason and the numbered abstract
-   ([S1], [S2], ...). The sections the CLI prints per paper (why read it with its quote, key points,
-   task / data / method / results) appear with "Not returned by the backend".
-   **Recommended papers:** the DOIs the researcher gave (`entries`) are listed; the check result for
-   each appears as "Not returned by the backend", because `answer_request` does not return it.
+   ([S1], [S2], ...), plus what the CLI prints per paper: why read it with its evidence quote (the quoted
+   sentence is highlighted in the abstract), the key points with their sentence labels, and task / data /
+   method / results. These come from `paper["description"]`, which `main.py` returns since 2026-12-09.
+   **Recommended papers:** one row per paper the researcher gave, from `reports`: in the ranking (with a
+   link to that paper), real but left out with the reason, broken, or not checked. When arXiv stopped
+   answering during the search (`arxiv_complete` false), the answer says so.
 3. **Continue research** (the turns under the answer, sent from the bottom composer):
    - free text "Ask LitScout" -> router, as in the CLI chat;
    - Refine question -> `rephrase` (runs the search again; the list updates);
@@ -153,8 +155,8 @@ earlier three-area workspace, with the same content in each part).
      an arXiv ID only with its version, such as `2006.11239v2`; a DOI has none). As in the CLI this runs the whole search
      again and starts a new session; the button asks for a second click and says so first. If the new ranking no longer
      holds two of the ticked papers, `answer_request` only prints that; the page shows the new
-     results as they come back. The comparison itself is only printed, so the page says
-     "Not returned by the backend".
+     results as they come back. The comparison (or the reason there is none) comes from `analysis`,
+     with P1, P2 ... listed as the selected papers' titles.
 
 ### States
 
@@ -178,18 +180,19 @@ Each follow-up action has its own pending (typing indicator) and error state in 
 Apple-like, as chosen by the project owner (references: TXYZ, ChatGPT, Apple). White page with light
 grey panels (#f5f5f7), near-black text (#1d1d1f), grey secondary text, one blue accent (#0071e3), the
 system font (SF Pro on a Mac), large rounded cards with very soft shadows, and a translucent top bar.
-Light theme only for now. Things the backend does not return are marked with a quiet grey tag.
+Light theme only for now. A part a tool could not make for one paper is a quiet grey line.
 No middle dot ("·") is used as a separator anywhere on the page.
 
 ## Known gaps (for the team meeting; the page shows them as they are)
 
-1. Per-paper "why read it" + quote, key points and task / data / method / results are printed by
-   `describe()` in `main.py` and not returned.
-2. The recommended-paper check reports (`check_citations`) and the "arXiv stopped answering" note are
-   printed and not returned.
-3. Compare and synthesis run only at the start of a request (`mode`), rerun the search, and are
-   printed, not returned. Their `[P1:S2]` citations cannot be turned into APA / MLA / Chicago. The
-   chat summary always covers all ranked papers, not a selection.
+1. Fixed on 2026-12-09 in `main.py` (the project owner's part): `describe()` returns what it prints, and
+   `answer_request` also returns `reports`, `arxiv_complete` and `analysis`. The command line prints
+   exactly what it printed before (checked byte for byte on fixed test data).
+2. (Merged into 1.)
+3. Compare and synthesis run only at the start of a request (`mode`) and rerun the search, whose
+   LLM-written queries change each run, so the selected papers are often no longer ranked and there is
+   no analysis. Their `[P1:S2]` citations cannot be turned into APA / MLA / Chicago. The chat summary
+   always covers all ranked papers, not a selection.
 4. `add_doi` and `export_summary` ask questions with `input()`, so from the web an unfit paper can
    never be added and export always saves `summary.txt` on the server.
 5. No progress events during a search.

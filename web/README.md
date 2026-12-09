@@ -47,5 +47,5 @@ been tested.
 | Compare selected | `main.answer_request` with `"mode": "compare"` and `"selected_papers"` |
 | New research | clears the server's session; LitScout keeps no history |
 
-Anything the command line prints but the code does not return is marked on the page as
-"Not returned by the backend".
+Everything the command line prints about a search is also returned by `main.answer_request` (paper
+descriptions, recommended-paper checks, the comparison) and shown on the page.
