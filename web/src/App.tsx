@@ -186,6 +186,7 @@ export default function App() {
             ticked={liveTicks}
             busy={busy}
             restoredBusy={restoredBusy}
+            onChat={(body) => void runChat(body)}
             onOpen={(item: Paper) => setOpenPaper(paperKey(item) === openPaper ? null : paperKey(item))}
             onTick={toggleTick}
             onRetry={() => request && void runSearch(request)}

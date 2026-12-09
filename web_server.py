@@ -9,6 +9,7 @@ llm.router.route and llm.chat.run_tool, exactly as in the command-line chat. Whe
 not return something, the page says so instead of this file filling it in (see web/DESIGN.md).
 """
 import os
+import re
 import sys
 import threading
 from contextlib import asynccontextmanager
@@ -24,6 +25,9 @@ from llm.router import STYLES, route
 from main import answer_request
 
 CHAT_TOOLS = ["rephrase", "summary", "add_doi", "citations", "export"]
+# A file name only, as the router accepts one: export_summary saves it in the folder the server was started
+# from, so a name with a folder in it (or "..") could write somewhere else.
+FILE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_. -]{0,99}$")
 PAGE_FOLDER = Path(__file__).resolve().parent / "web" / "dist"
 
 
@@ -62,6 +66,7 @@ class ChatBody(BaseModel):
     tool: str | None = None
     length: int | None = None
     style: str | None = None
+    file_name: str | None = None
 
 
 def reset_session():
@@ -155,6 +160,8 @@ def chat(body: ChatBody):
         raise HTTPException(422, f"Unknown citation style: {body.style}")
     if body.length is not None and not 20 <= body.length <= 2000:
         raise HTTPException(422, "The summary length must be between 20 and 2000 words.")
+    if body.file_name is not None and not FILE_NAME.match(body.file_name):
+        raise HTTPException(422, "Use a plain file name such as snow_summary.txt, without a folder.")
     # The lock comes first: while a search runs the session is empty, and the answer should be "busy".
     take_lock()
     try:
@@ -164,9 +171,9 @@ def chat(body: ChatBody):
         try:
             if body.tool:
                 # A button already says which tool it means, so the router is not asked. The choice has
-                # the same shape the router returns; no file name or folder, as when none is typed.
+                # the same shape the router returns; never a folder, so export saves where the CLI would.
                 choice = {"tool": body.tool, "length": body.length or SESSION["length"], "style": body.style,
-                          "file_name": None, "directory": None}
+                          "file_name": body.file_name, "directory": None}
             else:
                 choice = route(message, HISTORY, SESSION["length"])
             reply = run_tool(choice, message, SESSION, answer_request)

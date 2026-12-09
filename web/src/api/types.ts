@@ -64,4 +64,5 @@ export interface ChatBody {
   tool?: ChatTool;
   length?: number;
   style?: CitationStyle;
+  file_name?: string;
 }

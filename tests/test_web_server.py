@@ -205,6 +205,26 @@ class WebServerTests(unittest.TestCase):
         finally:
             sys.stdin = original
 
+    @patch("web_server.run_tool", return_value="I saved your summary to /tmp/snow.txt")
+    @patch("web_server.answer_request", side_effect=fake_state)
+    def test_export_button_passes_the_file_name(self, _, run_tool):
+        self.research()
+        response = self.client.post("/api/chat", json={"message": "export the summary as snow.txt", "tool": "export",
+                                                       "file_name": "snow.txt"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(run_tool.call_args.args[0]["file_name"], "snow.txt")
+        self.assertIsNone(run_tool.call_args.args[0]["directory"])
+
+    @patch("web_server.run_tool")
+    @patch("web_server.answer_request", side_effect=fake_state)
+    def test_file_name_with_a_folder_is_422(self, _, run_tool):
+        self.research()
+        for name in ["../snow.txt", "notes/snow.txt", "C:\\snow.txt", ".hidden", "a" * 101]:
+            response = self.client.post("/api/chat", json={"message": "export", "tool": "export", "file_name": name})
+            self.assertEqual(response.status_code, 422, name)
+        run_tool.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

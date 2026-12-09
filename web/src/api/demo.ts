@@ -122,10 +122,13 @@ function wait(milliseconds: number) {
 
 function demoReply(body: ChatBody, session: Session): { reply: string; tool: string } {
   switch (body.tool) {
-    case "citations":
-      return { tool: "citations", reply: `(Sample data) The summary in ${body.style} style would appear here.` };
+    case "citations": {
+      // The sample keeps APA-style entries; only the heading changes, which is enough to preview the card.
+      const heading = body.style === "MLA" ? "Works Cited (MLA)" : body.style === "Chicago" ? "Bibliography (Chicago)" : "References (APA)";
+      return { tool: "citations", reply: SUMMARY_APA.replace("References (APA)", heading) };
+    }
     case "export":
-      return { tool: "export", reply: "I saved your summary to /Users/you/ls/summary.txt" };
+      return { tool: "export", reply: `I saved your summary to /Users/you/ls/${body.file_name ?? "summary.txt"}` };
     case "add_doi":
       return { tool: "add_doi", reply: "arXiv has no paper with the ID 2101.99999. The DOI is broken: no paper exists." };
     case "rephrase":

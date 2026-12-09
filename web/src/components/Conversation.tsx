@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
-import type { Paper, Phase, ResearchBody, Session, Turn } from "../api/types";
-import { elapsed, paperKey, replyBlocks, TOOL_NAMES } from "../format";
+import type { ChatBody, Paper, Phase, ResearchBody, Session, Turn } from "../api/types";
+import { elapsed, paperKey, TOOL_NAMES } from "../format";
 import { NotReturned } from "./NotReturned";
 import { PaperCard } from "./PaperCard";
+import { CopyButton } from "./CopyButton";
+import { ReplyText } from "./ReplyText";
+import { SummaryCard } from "./SummaryCard";
 
 export interface Pending {
   message: string;
@@ -43,35 +46,66 @@ function UserMessage({ text, papers }: { text: string; papers?: string[] }) {
   );
 }
 
-function ReplyText({ text }: { text: string }) {
-  return (
-    <div className="reply-text">
-      {replyBlocks(text).map((block, index) => {
-        if (block.kind === "list") {
-          return <ul key={index}>{block.items.map((item, i) => <li key={i}>{item}</li>)}</ul>;
-        }
-        if (block.kind === "references") {
-          return (
-            <div key={index} className="refs">
-              <p className="refs-heading">{block.heading}</p>
-              {block.items.map((item, i) => <p key={i} className="ref">{item}</p>)}
-            </div>
-          );
-        }
-        return <p key={index}>{block.text}</p>;
-      })}
-    </div>
-  );
+// A summary the tools could use: it ends with its reference list. An error reply has none.
+const HAS_REFERENCES = /(^|\n)(References|Works Cited|Bibliography) \(/;
+
+type Item =
+  | { kind: "user"; text: string }
+  | { kind: "reply"; tool: string; text: string }
+  | { kind: "summary"; text: string; latest: boolean }
+  | { kind: "note"; text: string };
+
+/**
+ * Lays the chat out as the researcher would read it. The chat tools keep one current summary: a citation
+ * style change rewrites it and export saves it, so those turns update the summary card and leave a short
+ * note instead of repeating the whole summary. Every turn the server keeps is still shown in some form.
+ */
+function layout(thread: Turn[]): Item[] {
+  const items: Item[] = [];
+  let summary: Extract<Item, { kind: "summary" }> | null = null;
+  for (let index = 0; index < thread.length; index += 2) {
+    const asked = thread[index];
+    const answer = thread[index + 1];
+    if (!answer) {
+      items.push({ kind: "user", text: asked.text });
+      continue;
+    }
+    const isSummary = HAS_REFERENCES.test(answer.text);
+    if (answer.tool === "citations" && isSummary && summary) {
+      summary.text = answer.text;
+      const style = asked.text.match(/\b(APA|MLA|Chicago)\b/i)?.[1];
+      items.push({ kind: "note", text: style ? `Citations in the summary switched to ${style}.` : `Citation style changed ("${asked.text}").` });
+    } else if ((answer.tool === "summary" || answer.tool === "citations") && isSummary) {
+      summary = { kind: "summary", text: answer.text, latest: false };
+      items.push({ kind: "user", text: asked.text }, summary);
+    } else if (answer.tool === "export" && !answer.text.startsWith("Sorry")) {
+      items.push({ kind: "note", text: answer.text });
+    } else {
+      items.push({ kind: "user", text: asked.text }, { kind: "reply", tool: answer.tool, text: answer.text });
+    }
+  }
+  if (summary) summary.latest = true;
+  return items;
 }
 
-function TurnView({ turn }: { turn: Turn }) {
-  if (turn.role === "user") return <UserMessage text={turn.text} />;
+function ItemView({ item, session, busy, onChat }: {
+  item: Item; session: Session; busy: boolean; onChat(body: ChatBody): void;
+}) {
+  if (item.kind === "user") return <UserMessage text={item.text} />;
+  if (item.kind === "note") return <p className="note-line">{item.text}</p>;
   return (
     <div className="msg msg-bot">
       <Avatar />
       <div className="msg-body">
-        {TOOL_NAMES[turn.tool] && <span className="tool-label">{TOOL_NAMES[turn.tool]}</span>}
-        <ReplyText text={turn.text} />
+        {item.kind === "summary" ? (
+          <SummaryCard text={item.text} style={session.style} latest={item.latest} busy={busy} onChat={onChat} />
+        ) : (
+          <>
+            {TOOL_NAMES[item.tool] && <span className="tool-label">{TOOL_NAMES[item.tool]}</span>}
+            <ReplyText text={item.text} />
+            <div className="reply-actions"><CopyButton text={item.text} /></div>
+          </>
+        )}
       </div>
     </div>
   );
@@ -166,6 +200,7 @@ interface Props {
   ticked: string[];
   busy: boolean;
   restoredBusy: boolean;
+  onChat(body: ChatBody): void;
   onOpen(paper: Paper): void;
   onTick(key: string): void;
   onRetry(): void;
@@ -210,7 +245,9 @@ export function Conversation(props: Props) {
         </div>
       </div>
 
-      {(phase === "results" || phase === "empty") && session?.thread.map((turn, index) => <TurnView key={index} turn={turn} />)}
+      {(phase === "results" || phase === "empty") && session && layout(session.thread).map((item, index) => (
+        <ItemView key={index} item={item} session={session} busy={props.busy} onChat={props.onChat} />
+      ))}
 
       {props.restoredBusy && !pending && (
         <p className="note" aria-live="polite">
