@@ -59,7 +59,7 @@ type Item =
  * style change rewrites it and export saves it, so those turns update the summary card and leave a short
  * note instead of repeating the whole summary. Every turn the server keeps is still shown in some form.
  */
-function layout(thread: Turn[]): Item[] {
+function layout(thread: Turn[], summaryActive: boolean): Item[] {
   const items: Item[] = [];
   let summary: Extract<Item, { kind: "summary" }> | null = null;
   for (let index = 0; index < thread.length; index += 2) {
@@ -83,7 +83,9 @@ function layout(thread: Turn[]): Item[] {
       items.push({ kind: "user", text: asked.text }, { kind: "reply", tool: answer.tool, text: answer.text });
     }
   }
-  if (summary) summary.latest = true;
+  // Only the summary the server still holds can change style or be exported. A new search (refine, or a
+  // follow-up that searches again) clears it, so an older card must not act on a summary that is gone.
+  if (summary && summaryActive) summary.latest = true;
   return items;
 }
 
@@ -100,7 +102,9 @@ function ItemView({ item, session, busy, onChat }: {
           <SummaryCard text={item.text} style={session.style} latest={item.latest} busy={busy} onChat={onChat} />
         ) : (
           <>
-            {TOOL_NAMES[item.tool] && <span className="tool-label">{TOOL_NAMES[item.tool]}</span>}
+            {(item.tool === "follow_up" && item.text.startsWith("Compared papers:")) ? (
+              <span className="tool-label">Comparison</span>
+            ) : TOOL_NAMES[item.tool] && <span className="tool-label">{TOOL_NAMES[item.tool]}</span>}
             <ReplyText text={item.text} />
             <div className="reply-actions"><CopyButton text={item.text} /></div>
           </>
@@ -275,6 +279,7 @@ interface Props {
   busy: boolean;
   restoredBusy: boolean;
   onChat(body: ChatBody): void;
+  onCheckAgain(): void;
   onOpen(paper: Paper): void;
   onTick(key: string): void;
   onRetry(): void;
@@ -284,7 +289,8 @@ interface Props {
 export function Conversation(props: Props) {
   const { phase, request, session, error, startedAt, pending, failure } = props;
   const asked = session?.spoken ?? request?.question;
-  const askedPapers = session ? session.entries : request?.papers;
+  // The papers given with the question: the ones the search checked. DOIs added later in the chat are not.
+  const askedPapers = session ? session.reports.map((report) => report.given) : request?.papers;
 
   return (
     <section className="conversation" aria-label="Research conversation">
@@ -296,7 +302,7 @@ export function Conversation(props: Props) {
           {phase === "searching" && <Searching startedAt={startedAt} />}
           {phase === "error" && (
             <div className="failed" role="alert">
-              <p className="failed-title">The search did not finish.</p>
+              <p className="failed-title">{request ? "The search did not finish." : "Something went wrong."}</p>
               <p>{error}</p>
               <div className="row">
                 {request && <button type="button" className="button-blue" onClick={props.onRetry}>Try again</button>}
@@ -319,13 +325,14 @@ export function Conversation(props: Props) {
         </div>
       </div>
 
-      {(phase === "results" || phase === "empty") && session && layout(session.thread).map((item, index) => (
+      {(phase === "results" || phase === "empty") && session && layout(session.thread, session.summary !== null).map((item, index) => (
         <ItemView key={index} item={item} session={session} busy={props.busy} onChat={props.onChat} />
       ))}
 
       {props.restoredBusy && !pending && (
         <p className="note" aria-live="polite">
-          LitScout is still working on a request sent before this page was opened. Reload the page when it is done.
+          LitScout is still working on a request sent before this page was opened.{" "}
+          <button type="button" className="text-button inline" onClick={props.onCheckAgain}>Check again</button>
         </p>
       )}
 

@@ -261,6 +261,19 @@ class WebServerTests(unittest.TestCase):
         self.assertEqual(session["analysis"]["error"], "Needs two papers.")
         self.assertEqual(session["papers"][0]["description"]["explanation"], "Plain words.")
 
+    @patch("web_server.run_tool", return_value="Compared papers:\nP1 = ranked paper 1: A")
+    @patch("web_server.route")
+    @patch("web_server.answer_request", side_effect=fake_state)
+    def test_compare_button_uses_the_chat_follow_up_tool(self, _, route, run_tool):
+        self.research()
+        response = self.client.post("/api/chat", json={"message": "compare papers 1 and 2", "tool": "follow_up"})
+
+        self.assertEqual(response.status_code, 200)
+        route.assert_not_called()
+        choice, message = run_tool.call_args.args[:2]
+        self.assertEqual(choice["tool"], "follow_up")
+        self.assertEqual(message, "compare papers 1 and 2")
+
 
 if __name__ == "__main__":
     unittest.main()

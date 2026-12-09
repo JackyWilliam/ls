@@ -24,7 +24,8 @@ from llm.chat import DEFAULT_LENGTH, run_tool
 from llm.router import STYLES, route
 from main import answer_request
 
-CHAT_TOOLS = ["rephrase", "summary", "add_doi", "citations", "export"]
+# The chat tools a button may name directly; "follow_up" is the chat's compare / explain tool.
+CHAT_TOOLS = ["rephrase", "follow_up", "summary", "add_doi", "citations", "export"]
 # A file name only, as the router accepts one: export_summary saves it in the folder the server was started
 # from, so a name with a folder in it (or "..") could write somewhere else.
 FILE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_. -]{0,99}$")

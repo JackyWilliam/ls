@@ -2,7 +2,7 @@
 // research code did not fill in is optional.
 
 export type CitationStyle = "APA" | "MLA" | "Chicago";
-export type ChatTool = "rephrase" | "summary" | "add_doi" | "citations" | "export";
+export type ChatTool = "rephrase" | "follow_up" | "summary" | "add_doi" | "citations" | "export";
 export type Phase = "initial" | "searching" | "results" | "empty" | "error";
 
 /** What main.describe() printed about one ranked paper. A part a tool could not make is null. */

@@ -69,6 +69,7 @@ export const TOOL_NAMES: Record<string, string> = {
   add_doi: "Add paper",
   rephrase: "Refine question",
   export: "Export",
+  follow_up: "Follow-up",
 };
 
 export interface KeyPoint {

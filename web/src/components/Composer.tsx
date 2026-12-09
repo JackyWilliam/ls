@@ -8,7 +8,7 @@ const STYLES: CitationStyle[] = ["APA", "MLA", "Chicago"];
 // What the text box sends. "ask" goes through the router like a typed chat message; the other two
 // name their tool, as the buttons do.
 type Mode = "ask" | "add_doi" | "rephrase";
-type Popover = "summary" | "compare" | null;
+type Popover = "summary" | null;
 
 const MODES: Record<Mode, { label: string; placeholder: string; hint: string }> = {
   ask: {
@@ -111,22 +111,6 @@ export function Composer({ session, busy, tickedCount, onChat, onCompare }: Prop
                 </div>
               </form>
             )}
-            {popover === "compare" && (
-              <div>
-                <p className="popover-title">Compare {tickedCount} papers</p>
-                <p className="muted">
-                  The command line compares papers only when a search starts, so this runs the whole search
-                  again with mode compare (a few minutes) and replaces these results.
-                </p>
-                <div className="popover-actions">
-                  <button type="button" className="button-grey" onClick={close}>Cancel</button>
-                  <button type="button" className="button-blue" disabled={busy || tickedCount < 2}
-                          onClick={() => { onCompare(); setPopover(null); }}>
-                    Run the search with compare
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
         )}
 
@@ -137,9 +121,9 @@ export function Composer({ session, busy, tickedCount, onChat, onCompare }: Prop
                   onClick={() => pickMode("add_doi")}>Add paper</button>
           <button type="button" className={`pill ${mode === "rephrase" ? "pill-on" : ""}`} disabled={busy}
                   onClick={() => pickMode("rephrase")}>Refine question</button>
-          <button type="button" className={`pill ${popover === "compare" ? "pill-on" : ""}`}
-                  disabled={busy || tickedCount < 2} onClick={() => setPopover(popover === "compare" ? null : "compare")}
-                  title={tickedCount < 2 ? "Tick Compare on two or more papers first" : undefined}>
+          <button type="button" className="pill" disabled={busy || tickedCount < 2}
+                  onClick={() => { setPopover(null); onCompare(); }}
+                  title={tickedCount < 2 ? "Tick Compare on two or more papers first" : "Compares the ticked papers in the chat"}>
             Compare{tickedCount > 0 ? ` (${tickedCount})` : ""}
           </button>
         </div>

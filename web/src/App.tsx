@@ -126,14 +126,30 @@ export default function App() {
 
   function compare() {
     if (!session) return;
-    // The CLI only compares at the start of a request, so this is a new request with the same inputs
-    // the rephrase tool would use: the spoken question and the papers given so far.
-    // main.choose_papers matches an ID only with its version (2006.11239v2); a DOI has none, so it is
-    // what the page sends, and it still matches when arXiv has a newer version by the next search.
-    const selected = session.papers
+    // The chat compares papers of the current ranking by number ("compare papers 1 and 3"), without a new
+    // search: llm.chat.use_follow_up reads the numbers from the message. Ticks are cleared once it is sent.
+    const positions = session.papers
       .filter((item) => liveTicks.includes(paperKey(item)))
-      .map((item) => item.doi || item.arxiv_id || item.title);
-    void runSearch({ question: session.spoken, papers: session.entries, mode: "compare", selected_papers: selected });
+      .map((item) => item.position)
+      .sort((a, b) => a - b);
+    const list = positions.length > 2
+      ? `${positions.slice(0, -1).join(", ")} and ${positions[positions.length - 1]}`
+      : positions.join(" and ");
+    setTicked([]);
+    void runChat({ message: `compare papers ${list}`, tool: "follow_up" });
+  }
+
+  async function checkAgain() {
+    try {
+      const response = await api.getSession();
+      setRestoredBusy(response.busy);
+      if (!response.busy) {
+        setSession(response.session);
+        setPhase(phaseFor(response.session));
+      }
+    } catch (reason) {
+      setFailure({ message: "Check whether LitScout is done", error: messageOf(reason) });
+    }
   }
 
   async function newResearch() {
@@ -200,6 +216,7 @@ export default function App() {
             ticked={liveTicks}
             busy={busy}
             restoredBusy={restoredBusy}
+            onCheckAgain={() => void checkAgain()}
             onChat={(body) => void runChat(body)}
             onOpen={(item: Paper) => setOpenPaper(paperKey(item) === openPaper ? null : paperKey(item))}
             onTick={toggleTick}

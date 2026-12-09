@@ -169,6 +169,13 @@ function demoReply(body: ChatBody, session: Session): { reply: string; tool: str
       return { tool: "rephrase", reply: `I searched again with the new question: "${session.spoken} ${body.message}"` };
     case "summary":
       return { tool: "summary", reply: SUMMARY_APA };
+    case "follow_up":
+      return {
+        tool: "follow_up",
+        reply: `Compared papers:\nP1 = ranked paper 1: ${PAPERS[0].title}\nP2 = ranked paper 2: ${PAPERS[1].title}\n\n` +
+          "Shared findings:\n- Snow hides what cameras rely on, so both papers add LiDAR. [P1:S1; P2:S1]\n\n" +
+          "Key differences:\n- One finds lane boundaries, the other removes snow points. [P1:S2; P2:S2]",
+      };
     default:
       return {
         tool: "none",
