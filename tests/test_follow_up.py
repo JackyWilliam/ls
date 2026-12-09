@@ -72,18 +72,47 @@ class FollowUpTests(unittest.TestCase):
         self.assertIn("How does industry affect air?", prompt)
         self.assertIn("What about oceans?", prompt)
 
-    @patch("llm.follow_up.ollama.generate")
+    @patch("llm.tools.rephrase.ollama.generate")
     def test_chat_rephrase_returns_standalone_extended_question(self, generate):
         generate.return_value = SimpleNamespace(response=(
-            '{"intent": "extend", '
-            '"new_question": "How does industry affect atmospheric and marine environments?", '
-            '"source_topic": "atmospheric effects", "target_topic": "marine effects", '
-            '"relationship": "The same industry affects both environments."}'
+            '{"question": "How does industry affect atmospheric and marine environments?"}'
         ))
 
         question = rephrase("How does industry affect air?", "What about oceans?")
 
         self.assertIn("marine", question)
+
+    @patch("llm.tools.rephrase.ollama.generate")
+    def test_chat_rephrase_accepts_inflected_words_for_rain_follow_up(self, generate):
+        generate.return_value = SimpleNamespace(response=(
+            '{"question": "How do self-driving cars see the road when it is raining and also snowing?"}'
+        ))
+
+        question = rephrase(
+            "How do self-driving cars see the road when it snows?",
+            "What about rain?",
+        )
+
+        self.assertIn("raining", question)
+        self.assertEqual(generate.call_count, 1)
+
+    @patch("llm.tools.rephrase.ollama.generate")
+    def test_chat_rephrase_retries_only_unusable_answers(self, generate):
+        generate.side_effect = [
+            SimpleNamespace(response='{"question": "Too short"}'),
+            SimpleNamespace(response='not json'),
+            SimpleNamespace(response=(
+                '{"question": "How do self-driving cars see the road when it snows or rains?"}'
+            )),
+        ]
+
+        question = rephrase(
+            "How do self-driving cars see the road when it snows?",
+            "What about rain?",
+        )
+
+        self.assertIn("snows or rains", question)
+        self.assertEqual(generate.call_count, 3)
 
 
 if __name__ == "__main__":
