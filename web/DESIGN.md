@@ -96,6 +96,7 @@ because the existing tools do not support them from a non-interactive caller.
 | `POST /api/research` | `question` (text), `papers` (list of DOIs, arXiv IDs or links), optional `mode` and `selected_papers` | `main.answer_request({...})`, then the chat defaults above | the session |
 | `POST /api/chat` | `message`, optional `tool` (`rephrase`, `summary`, `add_doi`, `citations`, `export`), `length`, `style` | without `tool`: `route(message, history, length)`; then `run_tool(choice, message, session, answer_request)` | `reply`, the tool used, the session |
 | `GET /api/session` | none | none | the session, or empty (so a page reload keeps the results) |
+| `DELETE /api/session` | none | the adapter's own reset | empty session ("New research": the old research is gone, also after a reload) |
 
 With `tool` given, the adapter builds the same `choice` dict the router returns (`tool`, `length`,
 `style`, `file_name: None`, `directory: None`) and calls `run_tool`. Without it, the message goes
@@ -119,7 +120,9 @@ earlier three-area workspace, with the same content in each part).
 - **Composer:** fixed at the bottom, with the follow-up actions as buttons just above the text box.
 - **Paper panel:** clicking a paper opens it in a panel that slides in from the right (a full-screen
   sheet on phones).
-- "New research" in the top bar goes back to the home prompt. Narrow screens down to 320 px work.
+- "New research" in the top bar ends the current research, on the server too, and goes back to the home
+  prompt. There is no history, as in the command line (decided by the project owner on 2026-12-09). The
+  LitScout name in the top bar is not a link. Narrow screens down to 320 px work.
 
 1. **Ask** (home prompt). Question box and a list of optional recommended papers (DOI, arXiv ID or link). Three
    examples copied into the front end from `data/requests` (no DOIs: `01_snow_driving`; good DOIs:
@@ -139,8 +142,10 @@ earlier three-area workspace, with the same content in each part).
    - Refine question -> `rephrase` (runs the search again; the list updates);
    - Add paper -> `add_doi`;
    - Summary with a word count (default 150) -> `summary`;
-   - Citation style APA / MLA / Chicago -> `citations`;
-   - Export -> `export`;
+   - Citation style APA / MLA / Chicago -> `citations`, from a menu on the summary card; the card is
+     rewritten in place and the chat shows a one-line note instead of the whole summary again;
+   - Export -> `export` with a file name typed on the summary card (the router also accepts one);
+   - Copy buttons on every reply, on the summary and on each reference (browser only, no backend call);
    - Compare selected (two or more ticked) -> a new `/api/research` with `mode: "compare"`,
      `question` = the session's `spoken` (the same text `rephrase` starts from; `answer_request`
      cleans it again), `papers` = the session's `entries` (including DOIs added in the chat, as
