@@ -1,11 +1,14 @@
 """Add-DOI tool: checks a paper the researcher found on their own, and adds it to the ranked papers.
 
-Function: add_doi(message, question, papers)
+Function: add_doi(message, question, papers, add_anyway=None)
 
 Input:
     message (str): the chat message with the DOI or arXiv ID in it, e.g. "add 10.48550/arXiv.1706.03762"
     question (str): the research question.
     papers (list of dict): the ranked papers. A paper that is accepted is added to the end of this list.
+    add_anyway (bool or None): what to do with a paper that does not fit. None (the command line): ask the
+        researcher "yes or no". True: add it without asking. False: leave it out and say why, without asking
+        (the web page asks the researcher itself, then calls again with True).
 
 Output (str): what to tell the researcher, e.g. "Added: Attention Is All You Need".
 
@@ -26,7 +29,7 @@ CRITERIA = ("Include only papers whose own subject is what the research question
             "Exclude papers that only share a word with the question, such as a name or an acronym.")
 
 
-def add_doi(message, question, papers):
+def add_doi(message, question, papers, add_anyway=None):
     # Step 1: find the ID. extract_arxiv_id finds "1706.03762" inside any text, a DOI or a link.
     # Only ONE DOI is added per message: extract_arxiv_id returns the first ID it finds, so in
     # "add 1706.03762 and 2005.14165" the second ID is simply ignored.
@@ -54,7 +57,7 @@ def add_doi(message, question, papers):
         answer = {"decision": "exclude", "reason": "The screener could not judge this paper."}
 
     # Step 4: a good fit is added straight away. A bad fit is added only if the researcher says yes.
-    if answer["decision"] != "include":
+    if answer["decision"] != "include" and add_anyway is None:
         print(f"\n{paper['title']} does not seem to fit your question. {answer['reason']}")
         try:
             reply = input("Do you want to add it anyway? (yes or no): ").strip().lower()
@@ -62,6 +65,10 @@ def add_doi(message, question, papers):
             reply = "no"   # no one is typing (input comes from a file): leave the paper out
         if reply not in ("yes", "y"):
             return "OK, I left that paper out."
+    elif answer["decision"] != "include" and not add_anyway:
+        # The caller asks the researcher itself (the web page shows an "Add it anyway" button), so the
+        # reason is returned instead of printed, and nobody is asked here.
+        return f"{paper['title']} does not seem to fit your question. {answer['reason']} I left it out."
 
     paper["recommended"] = True   # marks it as a paper the researcher chose
     papers.append(paper)
