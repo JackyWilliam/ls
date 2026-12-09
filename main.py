@@ -11,6 +11,13 @@ The file holds a list of requests (or one request):
       "papers": ["10.48550/arXiv.1706.03762", {"doi": "10.48550/arXiv.2101.99999", "title": "..."}]}]
 "papers" may be empty or left out. Ollama must be running, with the llama3.2 model.
 
+Optional multi-paper fields:
+    "follow_up": "What about marine environments?"
+    "mode": "synthesis" or "compare"
+    "selected_papers": [1, 3, "an arXiv ID, DOI, or exact title"]
+    "paper_groups": {"atmosphere": [1, 2], "marine": [3, 4]}
+Numbers refer to positions in the ranked results. Existing request files need no changes.
+
 Who does what:
     arxiv_api.py        searches arXiv and looks up a DOI (no LLM)
     llm/question.py     takes the filler words out of the spoken question
@@ -31,11 +38,12 @@ import arxiv_api
 from llm.chat import start_chat
 from llm.details import extract
 from llm.explainer import explain
+from llm.follow_up import classify_follow_up
 from llm.question import clean_question
 from llm.ranker import coverage, part_weights, question_parts, total_score
 from llm.screener import screen
 from llm.search import build_queries
-from llm.summarizer import summarize
+from llm.summarizer import compare_papers, summarize, summarize_papers
 
 MIN_RANKED = 5      # the researcher is always shown at least this many papers
 MAX_RANKED = 8      # and no more than this many from the search
@@ -387,11 +395,69 @@ def describe(position, paper):
                 say(f"   {key.capitalize()}: {details[key]['value']}")
 
 
+def choose_papers(ranked, choices):
+    """Select ranked papers by one-based position, arXiv ID, DOI, or exact title."""
+    if choices is None:
+        return list(ranked)
+    if not isinstance(choices, list):
+        raise ValueError('"selected_papers" must be a list')
+    selected = []
+    for choice in choices:
+        paper = None
+        if isinstance(choice, int) or (isinstance(choice, str) and choice.strip().isdigit()):
+            position = int(choice)
+            if 1 <= position <= len(ranked):
+                paper = ranked[position - 1]
+        elif isinstance(choice, str):
+            wanted = choice.strip().lower()
+            for candidate in ranked:
+                identifiers = (candidate.get("arxiv_id", ""), candidate.get("doi", ""), candidate.get("title", ""))
+                if wanted in [str(identifier).strip().lower() for identifier in identifiers]:
+                    paper = candidate
+                    break
+        if paper is not None and paper not in selected:
+            selected.append(paper)
+    return selected
+
+
+def analysis_selection(ranked, request):
+    """Return selected papers and group positions relative to that selected list."""
+    groups = request.get("paper_groups")
+    if not isinstance(groups, dict) or not groups:
+        return choose_papers(ranked, request.get("selected_papers")), None
+
+    selected = []
+    grouped_papers = {}
+    for name, choices in groups.items():
+        members = choose_papers(ranked, choices)
+        if members:
+            grouped_papers[str(name)] = members
+            for paper in members:
+                if paper not in selected:
+                    selected.append(paper)
+    normalized_groups = {
+        name: [selected.index(paper) + 1 for paper in members]
+        for name, members in grouped_papers.items()
+    }
+    return selected, normalized_groups
+
+
 def answer_request(request):
     spoken = " ".join(request["question"].split())
     say("=" * 78)
     say(f"You asked: {spoken}")
     question = clean_question(spoken)
+    follow_up_result = None
+    follow_up = request.get("follow_up")
+    if isinstance(follow_up, str) and follow_up.strip():
+        try:
+            follow_up_result = classify_follow_up(question, follow_up)
+        except ValueError:
+            follow_up_result = None
+        if follow_up_result:
+            say(f"Follow-up intent: {follow_up_result['intent']}")
+            say(f"Connection: {follow_up_result['relationship']}")
+            question = follow_up_result["new_question"]
     say(f"Research question: {question}")
     parts = question_parts(question)
     for part in parts:
@@ -450,6 +516,30 @@ def answer_request(request):
         say("No papers were found on arXiv for this question.")
     for position, paper in enumerate(shown, start=1):
         describe(position, paper)
+
+    mode = str(request.get("mode", "")).strip().lower()
+    if not mode and request.get("selected_papers") is not None:
+        mode = "compare"
+    if not mode and follow_up_result and follow_up_result["intent"] == "compare":
+        mode = "compare"
+    if mode in ("synthesis", "multi_summary", "compare", "cross_analysis"):
+        selected, groups = analysis_selection(shown, request)
+        if len(selected) < 2:
+            say("\nCross-paper analysis needs at least two valid selected papers.")
+        else:
+            try:
+                if mode in ("synthesis", "multi_summary"):
+                    analysis = summarize_papers(question, selected)
+                    heading = "MULTI-PAPER SYNTHESIS"
+                else:
+                    analysis = compare_papers(question, selected, groups)
+                    heading = "CROSS-PAPER ANALYSIS"
+            except ValueError as error:
+                say(f"\nThe selected papers could not be analyzed together: {error}")
+            else:
+                say(f"\n{heading} (based on the selected abstracts)")
+                for line in analysis.splitlines():
+                    say(line)
     say()
 
     # Everything the chat needs to carry on from here. The chat tools read and change this dict.

@@ -1,6 +1,9 @@
-"""LS.3 Summarizer: writes a three-point summary of a paper. Each point names the sentence it comes from.
+"""Evidence-grounded summarizers for one paper or a selected set of papers.
 
-Function: summarize(paper_text)
+Functions:
+    summarize(paper_text)                         three points about one paper
+    summarize_papers(question, papers, length)   synthesis across selected papers
+    compare_papers(question, papers, groups)      structured cross-paper analysis
 
 Input:
     paper_text (str): the paper's abstract, one numbered sentence per line ([S1], [S2], ...).
@@ -11,6 +14,8 @@ Output (str): three lines, each "- point [S#]", where S# is a sentence of the pa
 Raises ValueError if the LLM's answer can't be used.
 Test it: python3 llm/summarizer.py      Score it: python3 score.py summarizer
 """
+import re
+
 import ollama
 
 if __package__:
@@ -102,6 +107,211 @@ def summarize(paper_text):
             return "\n".join(lines)
 
     raise ValueError("The model did not return three usable summary points")
+
+
+# Multi-paper output keeps both levels of evidence. P2:S3 means sentence S3 of the second
+# selected paper. This avoids confusing two different abstracts that both contain an [S1].
+MULTI_SECTIONS = ("shared_findings", "differences", "methods", "research_gaps")
+
+multi_instruction = """You are a careful literature-review assistant. Use only the selected paper
+abstracts supplied by the researcher. Synthesize their evidence without adding outside facts. Every
+claim must name the paper and abstract sentence that supports it."""
+
+multi_context = """A paper is labelled P1, P2, and so on. Sentences inside each abstract are labelled
+S1, S2, and so on. Evidence must use those exact labels. A synthesis claim may use one or several
+papers. A comparison claim must use at least two different papers. State limitations as limitations
+of the selected abstracts, not as universal claims about the entire research field."""
+
+
+def _numbered_abstract(paper):
+    """Return a numbered abstract without requiring callers to know the arXiv helper."""
+    numbered = paper.get("numbered_abstract")
+    if isinstance(numbered, str) and numbered.strip():
+        return numbered.strip()
+    abstract = paper.get("abstract")
+    if not isinstance(abstract, str) or not abstract.strip():
+        return ""
+    sentences = re.split(r"(?<=[.!?])\s+", " ".join(abstract.split()))
+    return "\n".join(f"[S{i}] {sentence}" for i, sentence in enumerate(sentences, start=1))
+
+
+def _paper_context(papers, groups=None):
+    blocks = []
+    for number, paper in enumerate(papers, start=1):
+        title = " ".join(str(paper.get("title", f"Paper {number}")).split())
+        abstract = _numbered_abstract(paper)
+        if not abstract:
+            raise ValueError(f"Paper {number} has no usable abstract")
+        blocks.append(f"[P{number}] {title}\n{abstract}")
+
+    group_text = ""
+    if isinstance(groups, dict) and groups:
+        lines = []
+        for name, members in groups.items():
+            if not isinstance(name, str) or not isinstance(members, list):
+                continue
+            labels = []
+            for member in members:
+                try:
+                    number = int(member)
+                except (TypeError, ValueError):
+                    continue
+                if 1 <= number <= len(papers) and f"P{number}" not in labels:
+                    labels.append(f"P{number}")
+            if labels:
+                lines.append(f"{name}: {', '.join(labels)}")
+        if lines:
+            group_text = "\nResearcher-defined groups:\n" + "\n".join(lines)
+    return "\n\n".join(blocks) + group_text
+
+
+def build_synthesis_prompt(question, papers, length=150):
+    count = max(2, round(length / 30))
+    output_format = """Return only valid JSON with this shape:
+{"claims": [{"text": "one synthesis claim", "evidence": [{"paper": 1, "sentences": ["S1"]}]}]}
+Every claim needs at least one evidence object. Do not put citation tags in the claim text."""
+    return f"""<instruction>{multi_instruction}</instruction>
+<context>{multi_context}</context>
+<output_format>{output_format}</output_format>
+<query>Research question: {question}
+Write {count} concise claims (about {length} words in total) that synthesize several selected papers.
+Selected papers:
+{_paper_context(papers)}
+Output:</query>"""
+
+
+def build_comparison_prompt(question, papers, groups=None, length=400):
+    output_format = """Return only valid JSON with exactly these four list keys:
+{"shared_findings": [{"text": "...", "evidence": [{"paper": 1, "sentences": ["S1"]}, {"paper": 2, "sentences": ["S2"]}]}],
+ "differences": [{"text": "...", "evidence": [{"paper": 1, "sentences": ["S2"]}, {"paper": 2, "sentences": ["S3"]}]}],
+ "methods": [{"text": "...", "evidence": [{"paper": 1, "sentences": ["S2"]}, {"paper": 2, "sentences": ["S2"]}]}],
+ "research_gaps": [{"text": "...", "evidence": [{"paper": 1, "sentences": ["S1"]}, {"paper": 2, "sentences": ["S1"]}]}]}
+Write one to three claims in every section. Every claim must cite at least two different papers. Do not
+put citation tags in claim text. A research gap means a connection or question not addressed by the
+selected abstracts; do not claim that no paper anywhere has studied it."""
+    return f"""<instruction>{multi_instruction}</instruction>
+<context>{multi_context}</context>
+<output_format>{output_format}</output_format>
+<query>Research question: {question}
+Write a cross-paper analysis of about {length} words.
+Selected papers:
+{_paper_context(papers, groups)}
+Output:</query>"""
+
+
+def _sentence_label(value):
+    label = str(value).strip().strip("[]").upper()
+    return label if re.fullmatch(r"S\d+", label) else None
+
+
+def _render_claim(claim, papers, minimum_papers=1, detailed_citations=True):
+    if not isinstance(claim, dict) or not isinstance(claim.get("text"), str):
+        return None
+    text = " ".join(claim["text"].split())
+    # Python owns citation formatting; model-written tags are removed to prevent false citations.
+    text = re.sub(r"\s*\[P?\d+(?::S\d+)?(?:\s*;\s*P?\d+(?::S\d+)?)*\]", "", text).strip()
+    evidence = claim.get("evidence")
+    if not text or not isinstance(evidence, list):
+        return None
+
+    citations = []
+    paper_numbers = set()
+    for item in evidence:
+        if not isinstance(item, dict):
+            return None
+        try:
+            paper_number = int(item.get("paper"))
+        except (TypeError, ValueError):
+            return None
+        if not 1 <= paper_number <= len(papers):
+            return None
+        sentences = item.get("sentences")
+        if not isinstance(sentences, list) or not sentences:
+            return None
+        numbered = _numbered_abstract(papers[paper_number - 1])
+        labels = []
+        for value in sentences:
+            label = _sentence_label(value)
+            if label is None or f"[{label}]" not in numbered:
+                return None
+            if label not in labels:
+                labels.append(label)
+        paper_numbers.add(paper_number)
+        citation = f"P{paper_number}:" + ",".join(labels)
+        if citation not in citations:
+            citations.append(citation)
+
+    if len(paper_numbers) < minimum_papers:
+        return None
+    if not detailed_citations:
+        generic = " ".join(f"[{number}]" for number in sorted(paper_numbers))
+        return f"{text} {generic}"
+    return f"{text} [{'; '.join(citations)}]"
+
+
+def _generate_json(prompt, length):
+    output = ollama.generate(
+        model="llama3.2",
+        prompt=prompt,
+        format="json",
+        options={"num_predict": max(1000, length * 4 + 500)},
+    )
+    return read_json(output.response)
+
+
+def summarize_papers(question, papers, length=150):
+    """Synthesize two or more selected papers and retain paper/sentence-level citations."""
+    if not isinstance(papers, list) or len(papers) < 2:
+        raise ValueError("A multi-paper summary needs at least two papers")
+    prompt = build_synthesis_prompt(question, papers, length)
+    for _ in range(3):
+        answer = _generate_json(prompt, length)
+        claims = answer.get("claims")
+        if not isinstance(claims, list):
+            continue
+        rendered = []
+        for claim in claims:
+            line = _render_claim(claim, papers, detailed_citations=False)
+            if line and line not in rendered:
+                rendered.append(line)
+        cited_papers = {number for line in rendered for number in re.findall(r"\[(\d+)\]", line)}
+        if len(rendered) >= 2 and len(cited_papers) >= 2:
+            return "\n".join(f"- {line}" for line in rendered)
+    raise ValueError("The model did not return a usable multi-paper synthesis")
+
+
+def compare_papers(question, papers, groups=None, length=400):
+    """Compare selected papers in four evidence-grounded sections."""
+    if not isinstance(papers, list) or len(papers) < 2:
+        raise ValueError("A cross-paper analysis needs at least two papers")
+    prompt = build_comparison_prompt(question, papers, groups, length)
+    headings = {
+        "shared_findings": "Shared findings",
+        "differences": "Key differences",
+        "methods": "Methods and evidence",
+        "research_gaps": "Research gaps",
+    }
+    for _ in range(3):
+        answer = _generate_json(prompt, length)
+        sections = []
+        usable = True
+        for key in MULTI_SECTIONS:
+            claims = answer.get(key)
+            if not isinstance(claims, list):
+                usable = False
+                break
+            rendered = []
+            for claim in claims:
+                line = _render_claim(claim, papers, minimum_papers=2)
+                if line and line not in rendered:
+                    rendered.append(line)
+            if not rendered:
+                usable = False
+                break
+            sections.append(f"{headings[key]}:\n" + "\n".join(f"- {line}" for line in rendered))
+        if usable:
+            return "\n\n".join(sections)
+    raise ValueError("The model did not return a usable cross-paper analysis")
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ Test it (from the project folder): python3 -m llm.tools.rephrase
 """
 import ollama
 
+from llm.follow_up import classify_follow_up
 from llm.utils import read_json
 
 # The prompt has the same parts as every other tool in this project.
@@ -32,16 +33,23 @@ output_format = """Return only JSON: {"question": "..."}"""
 
 
 def build_prompt(original_question, follow_up):
-    # TODO
-    raise NotImplementedError
+    return f"""<instruction>{instruction}</instruction>
+<context>{context}</context>
+<examples>{examples}</examples>
+<output_format>{output_format}</output_format>
+<query>Original question: {original_question}
+Follow-up: {follow_up}
+Output:</query>"""
 
 
 def rephrase(original_question, follow_up):
     # Three tries, like every other tool in this project.
     # The new question must be real text, and at least half as long as the original:
     # a much shorter answer means the LLM threw parts of the question away.
-    # TODO
-    raise NotImplementedError
+    # The shared follow-up interpreter also identifies whether this is an extension, recommendation,
+    # clarification, or comparison. This compatibility function returns only the standalone question
+    # expected by the existing chat/search flow.
+    return classify_follow_up(original_question, follow_up)["new_question"]
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ import re
 
 import ollama
 
+from llm.summarizer import summarize_papers as evidence_grounded_summary
 from llm.utils import read_json
 
 # Why sentences with a "paper" number, and not one block of text with [1], [2] typed in it?
@@ -49,20 +50,31 @@ output_format = """Return only JSON: {"sentences": [{"text": "one sentence", "pa
 
 def sentence_count(length):
     """Turns a length in words into a number of sentences. llama3.2 writes sentences of about 25 words."""
-    # TODO
-    raise NotImplementedError
+    return max(2, round(length / 25))
 
 
 def build_prompt(question, papers, length):
     # Each paper is shown to the LLM with its number, so it can say which paper a sentence comes from.
-    # TODO
-    raise NotImplementedError
+    paper_list = ""
+    for number, paper in enumerate(papers, start=1):
+        paper_list += f"[{number}] {paper['title']}\n{paper['abstract']}\n"
+
+    return f"""<instruction>{instruction}</instruction>
+<context>{context}</context>
+<examples>{examples}</examples>
+<output_format>{output_format}</output_format>
+<query>Research question: {question}
+Write {sentence_count(length)} sentences (about {length} words in all).
+Papers:
+{paper_list}Output:</query>"""
 
 
 def paper_number(value, paper_count):
     """Turns the LLM's paper number (2, "2" or "[2]") into an int, or None if it is not a real paper."""
-    # TODO
-    raise NotImplementedError
+    digits = "".join(character for character in str(value) if character.isdigit())
+    if digits and 1 <= int(digits) <= paper_count:
+        return int(digits)
+    return None
 
 
 def summarize_papers(question, papers, length=150):
@@ -75,8 +87,9 @@ def summarize_papers(question, papers, length=150):
     # llama3.2 often writes far more sentences than it was asked for. Python keeps only as many as
     # the length asks for, so "make it shorter" really makes it shorter.
     # Two cited sentences is the least that counts as a summary.
-    # TODO
-    raise NotImplementedError
+    # The shared summarizer additionally validates sentence-level evidence before returning the
+    # generic [1], [2] citations expected by citations.py.
+    return evidence_grounded_summary(question, papers, length)
 
 
 if __name__ == "__main__":
