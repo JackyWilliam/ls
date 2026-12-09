@@ -9,7 +9,8 @@ Input:
     current_length (int): how many words the summary has now (150 by default).
 
 Output (dict):
-    tool (str): one of "rephrase", "summary", "add_doi", "citations", "export", or "none" (no tool fits).
+    tool (str): one of "rephrase", "follow_up", "summary", "add_doi", "citations", "export",
+                or "none" (no tool fits).
     length (int): the summary length the researcher wants (only used by "summary").
     style (str or None): "APA", "MLA" or "Chicago" if the message names one, otherwise None
                          (None means: keep the style the summary has now).
@@ -29,7 +30,7 @@ else:
     from utils import read_json
 
 # The names the router may answer with. Anything else counts as "none".
-TOOLS = ["rephrase", "summary", "add_doi", "citations", "export", "none"]
+TOOLS = ["rephrase", "follow_up", "summary", "add_doi", "citations", "export", "none"]
 STYLES = ["APA", "MLA", "Chicago"]
 
 # The system message tells the LLM its job. It is sent first in every ollama.chat call.
@@ -40,6 +41,11 @@ the ONE tool that should handle it.
 Tools:
 - "rephrase": the researcher adds to or changes the research question, e.g. "what about rain",
   "also include drones", "only look at deep learning". The search is done again with the new question.
+- "follow_up": the researcher asks to reason about the current results, compare selected papers, explain
+  a paper, identify agreements/differences/research gaps, or recommend papers in a related direction,
+  e.g. "compare papers 1 and 3", "what do these papers agree on?", "what does paper 2 mean?",
+  "recommend related papers about marine pollution". A simple scope change such as "what about rain"
+  is rephrase, not follow_up.
 - "summary": the researcher wants a summary of the papers, or wants the summary longer or shorter,
   e.g. "summarize the papers", "make it 500 words", "make it shorter", "a bit longer please".
 - "add_doi": the researcher gives a DOI or an arXiv ID of a paper to add, e.g. "add 10.48550/arXiv.1706.03762".
@@ -145,6 +151,17 @@ def route(message, history, current_length=150):
         # that names a style and does not ask for a new length always goes to the citations tool.
         if style and tool in ("summary", "none") and length_from_message(message, current_length) is None:
             tool = "citations"
+
+        # These requests operate on, explain, or extend the current results. Plain Python provides a
+        # safety net when the small model confuses a comparison with a generic summary. It deliberately
+        # does not match scope changes such as "what about rain", which belong to rephrase.
+        follow_up_pattern = (
+            r"\b(compare|comparison|contrast|agree|agreement|differ|difference|"
+            r"research gap|what does paper|explain paper|recommend\w* (?:related )?papers?|"
+            r"find (?:me )?(?:related )?papers?)\b"
+        )
+        if re.search(follow_up_pattern, message.lower()):
+            tool = "follow_up"
 
         return {"tool": tool, "length": length, "style": style,
                 "file_name": file_name_from(answer.get("file_name"), message),

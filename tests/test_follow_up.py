@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from llm.follow_up import classify_follow_up
+from llm.follow_up import clarify_papers, classify_follow_up
 from llm.tools.rephrase import build_prompt, rephrase
 
 
@@ -113,6 +113,25 @@ class FollowUpTests(unittest.TestCase):
 
         self.assertIn("snows or rains", question)
         self.assertEqual(generate.call_count, 3)
+
+    @patch("llm.follow_up.ollama.generate")
+    def test_clarification_accepts_exact_sentence_text_as_evidence(self, generate):
+        generate.return_value = SimpleNamespace(response=(
+            '{"text": "The study sampled coastal sediment.", '
+            '"evidence": [{"paper": 1, "sentences": ['
+            '"The study sampled water and sediment at eight coastal sites."]}]}'
+        ))
+        papers = [{
+            "title": "Coastal study",
+            "numbered_abstract": (
+                "[S1] Industrial wastewater increased metal concentrations.\n"
+                "[S2] The study sampled water and sediment at eight coastal sites."
+            ),
+        }]
+
+        result = clarify_papers("How does industry affect water?", "What does paper 1 mean?", papers)
+
+        self.assertIn("[P1:S2]", result)
 
 
 if __name__ == "__main__":

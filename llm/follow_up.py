@@ -18,6 +18,14 @@ else:
 
 INTENTS = {"clarify", "extend", "recommend", "compare"}
 
+chat_instruction = """Classify a researcher's follow-up about papers already found. Do not answer it."""
+
+chat_context = """Choose one intent:
+- clarify: explain a paper or answer a question about current results
+- extend: continue into a related topic or domain
+- recommend: find or recommend additional related papers
+- compare: compare papers, agreements, differences, methods, or research gaps"""
+
 instruction = """You help a researcher continue a literature-search conversation. Interpret the
 follow-up using the original research question, but do not answer it and do not invent paper titles."""
 
@@ -119,3 +127,80 @@ def classify_follow_up(original_question, follow_up, current_papers=None):
             "relationship": " ".join(fields[2].split()),
         }
     raise ValueError("The model did not return a usable follow-up interpretation")
+
+
+def classify_chat_follow_up(original_question, follow_up, current_papers=None):
+    """Classify a chat follow-up without requiring the model to rewrite the research question."""
+    if not isinstance(original_question, str) or not original_question.strip():
+        raise ValueError("The original research question is required")
+    if not isinstance(follow_up, str) or not follow_up.strip():
+        raise ValueError("The follow-up question is required")
+    titles = []
+    if isinstance(current_papers, list):
+        titles = [paper.get("title", "") for paper in current_papers[:8] if isinstance(paper, dict)]
+    prompt = f"""<instruction>{chat_instruction}</instruction>
+<context>{chat_context}</context>
+<output_format>Return only JSON: {{"intent": "clarify|extend|recommend|compare"}}</output_format>
+<query>Research question: {original_question}
+Current paper titles: {' | '.join(title for title in titles if title)}
+Follow-up: {follow_up}
+Output:</query>"""
+    for attempt in range(3):
+        options = {"num_predict": 80, "temperature": 0 if attempt == 0 else 0.2}
+        output = ollama.generate(model="llama3.2", prompt=prompt, format="json", options=options)
+        intent = read_json(output.response).get("intent")
+        if intent in INTENTS:
+            return intent
+    raise ValueError("The model did not identify the follow-up intent")
+
+
+def clarify_papers(question, follow_up, papers):
+    """Answer one follow-up using only selected abstracts, with paper/sentence evidence."""
+    if not isinstance(papers, list) or not papers:
+        raise ValueError("A clarification needs at least one paper")
+    # Import here to keep this module's intent classifier lightweight and avoid duplicating the
+    # summarizer's paper/sentence validation rules.
+    from .summarizer import _paper_context, _render_claim
+
+    prompt = f"""<instruction>Answer the follow-up using ONLY the selected paper abstracts. Do not use
+outside knowledge. Give a concise answer and cite every supporting paper and abstract sentence.</instruction>
+<output_format>Return only JSON:
+{{"text": "answer", "evidence": [{{"paper": 1, "sentences": ["S1"]}}]}}
+The sentences list must contain ONLY labels such as "S1" or "S2", never sentence text.</output_format>
+<context>Keep details from different papers separate. If the follow-up names one paper, answer only
+from that paper. Do not combine a method or finding from another paper.</context>
+<query>Research question: {question}
+Follow-up: {follow_up}
+Selected papers:
+{_paper_context(papers)}
+Output:</query>"""
+    for _ in range(3):
+        output = ollama.generate(
+            model="llama3.2", prompt=prompt, format="json", options={"num_predict": 500}
+        )
+        answer = read_json(output.response)
+        # llama3.2 sometimes quotes the supporting sentence even when asked for its S-label. Convert
+        # an exact abstract sentence back to its label before applying the normal evidence validator.
+        for item in answer.get("evidence", []) if isinstance(answer.get("evidence"), list) else []:
+            if not isinstance(item, dict) or not isinstance(item.get("sentences"), list):
+                continue
+            try:
+                paper_number = int(item.get("paper"))
+            except (TypeError, ValueError):
+                continue
+            if not 1 <= paper_number <= len(papers):
+                continue
+            numbered = _paper_context([papers[paper_number - 1]])
+            labelled = {
+                " ".join(text.split()).lower().rstrip("."): label
+                for label, text in re.findall(r"\[(S\d+)\]\s*([^\n]+)", numbered)
+            }
+            normalized = []
+            for value in item["sentences"]:
+                clean = " ".join(str(value).split()).lower().rstrip(".")
+                normalized.append(labelled.get(clean, value))
+            item["sentences"] = normalized
+        rendered = _render_claim(answer, papers, detailed_citations=True)
+        if rendered:
+            return rendered
+    raise ValueError("The model did not return an evidence-grounded clarification")

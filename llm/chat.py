@@ -14,7 +14,11 @@ How one turn of the chat works:
 Type "quit" (or press Ctrl+D / Ctrl+Z) to leave the chat.
 """
 import arxiv_api
+import re
+
+from llm.follow_up import classify_chat_follow_up, clarify_papers
 from llm.router import route
+from llm.summarizer import compare_papers
 from llm.tools.add_doi import add_doi
 from llm.tools.citations import format_citations
 from llm.tools.export import export_summary
@@ -22,8 +26,8 @@ from llm.tools.rephrase import rephrase
 from llm.tools.summary import summarize_papers
 
 # What LitScout says when the router finds no tool for the message.
-CANT_DO = ("Sorry, I can't do that. I can create a summary, manually add DOIs, "
-           "rephrase or build upon the question, change the citation format, or export your summary.")
+CANT_DO = ("Sorry, I can't do that. I can create a summary, compare or explain papers, recommend "
+           "related papers, manually add DOIs, change the question or citation format, or export a summary.")
 
 DEFAULT_LENGTH = 150   # words in a summary when the researcher has not asked for another length
 
@@ -83,6 +87,8 @@ def run_tool(choice, message, state, research):
     try:
         if tool == "rephrase":
             return use_rephrase(message, state, research)
+        if tool == "follow_up":
+            return use_follow_up(message, state, research)
         if tool == "summary":
             state["length"] = choice["length"]
             return use_summary(state)
@@ -115,6 +121,69 @@ def use_rephrase(message, state, research):
     # The search above printed every paper in detail. The short list repeats them at the end, so the
     # researcher sees the new top papers right next to the chat.
     return f'I searched again with the new question: "{new_question}"\n\n' + show_papers(state["papers"])
+
+
+def paper_numbers_from_message(message, paper_count):
+    """Return valid, unique one-based paper numbers explicitly written by the researcher."""
+    numbers = []
+    for value in re.findall(r"\b\d+\b", message):
+        number = int(value)
+        if 1 <= number <= paper_count and number not in numbers:
+            numbers.append(number)
+    return numbers
+
+
+def selected_papers_from_message(message, papers, default_count):
+    """Return (selected papers, their original ranked positions)."""
+    positions = paper_numbers_from_message(message, len(papers))
+    if not positions:
+        positions = list(range(1, min(default_count, len(papers)) + 1))
+    return [papers[position - 1] for position in positions], positions
+
+
+def use_follow_up(message, state, research):
+    """Classify and run a natural-language follow-up about the current search results."""
+    intent = classify_chat_follow_up(state["question"], message, state["papers"])
+
+    if intent == "compare":
+        selected, positions = selected_papers_from_message(message, state["papers"], default_count=5)
+        if len(selected) < 2:
+            return "Please select at least two papers to compare, for example: compare papers 1 and 3."
+        analysis = compare_papers(state["question"], selected)
+        mapping = "\n".join(
+            f"P{number} = ranked paper {position}: {paper['title']}"
+            for number, (position, paper) in enumerate(zip(positions, selected), start=1)
+        )
+        return f"Compared papers:\n{mapping}\n\n{analysis}"
+
+    if intent in ("extend", "recommend"):
+        # Use the tolerant rephrase tool for the actual new question. The stricter structured
+        # classifier is intentionally not used here, so normal inflections cannot block chat.
+        new_question = rephrase(state["spoken"], message)
+        new_state = research({"question": new_question, "papers": state["entries"]})
+        state.update(new_state)
+        state["summary"] = None
+        return f'I searched for related papers using: "{new_question}"\n\n' + show_papers(state["papers"])
+
+    explicit_positions = paper_numbers_from_message(message, len(state["papers"]))
+    if explicit_positions:
+        positions = explicit_positions
+        selected = [state["papers"][position - 1] for position in positions]
+        # Selected papers are relabelled P1, P2, ... in the prompt. Rewrite only the explicit numeric
+        # references so "paper 2" cannot be mistaken for P2 when ranked paper 2 is now selected P1.
+        normalized_message = message
+        for selected_number, ranked_position in enumerate(positions, start=1):
+            normalized_message = re.sub(
+                rf"\b{ranked_position}\b", f"P{selected_number}", normalized_message
+            )
+    else:
+        selected, positions = selected_papers_from_message(message, state["papers"], default_count=3)
+        normalized_message = message
+    answer = clarify_papers(state["question"], normalized_message, selected)
+    mapping = ", ".join(
+        f"P{number}=ranked paper {position}" for number, position in enumerate(positions, start=1)
+    )
+    return f"{answer}\n\nEvidence mapping: {mapping}"
 
 
 def use_summary(state):
