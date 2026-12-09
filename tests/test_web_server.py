@@ -225,6 +225,24 @@ class WebServerTests(unittest.TestCase):
             self.assertEqual(response.status_code, 422, name)
         run_tool.assert_not_called()
 
+    @patch("web_server.answer_request", side_effect=fake_state)
+    def test_clearing_the_session_forgets_the_research(self, _):
+        self.research()
+        response = self.client.delete("/api/session")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(self.client.get("/api/session").json()["session"])
+        self.assertEqual(self.client.post("/api/chat", json={"message": "summarize"}).status_code, 409)
+
+    def test_clearing_while_busy_is_409(self):
+        web_server.LOCK.acquire()
+        try:
+            response = self.client.delete("/api/session")
+        finally:
+            web_server.LOCK.release()
+
+        self.assertEqual(response.status_code, 409)
+
 
 if __name__ == "__main__":
     unittest.main()

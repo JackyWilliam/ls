@@ -159,6 +159,10 @@ export function demoSetup(state: DemoState): { api: Api; boot: Boot } {
       session = state === "empty" ? empty() : { ...sampleSession(), thread: [], mode: body.mode ?? null };
       return { busy: false, session };
     },
+    async clearSession() {
+      session = null;
+      return { busy: false, session };
+    },
     async chat(body: ChatBody) {
       await wait(900);
       if (!session) throw new ApiError(409, "Ask a research question first.");

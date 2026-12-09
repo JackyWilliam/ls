@@ -117,6 +117,18 @@ def get_session():
     return {"busy": LOCK.locked(), "session": session_json()}
 
 
+@app.delete("/api/session")
+def clear_session():
+    # "New research" ends the current one for good: LitScout keeps no history, as the command line keeps none
+    # once its chat ends. Clearing it here also stops a page reload from bringing it back.
+    take_lock()
+    try:
+        reset_session()
+        return {"busy": False, "session": None}
+    finally:
+        LOCK.release()
+
+
 @app.post("/api/research")
 def research(body: ResearchBody):
     global SESSION, MODE

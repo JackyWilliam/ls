@@ -136,12 +136,26 @@ export default function App() {
     void runSearch({ question: session.spoken, papers: session.entries, mode: "compare", selected_papers: selected });
   }
 
-  function newResearch() {
-    setPhase("initial");
-    setQuestion("");
-    setPapersText("");
+  async function newResearch() {
+    // No history, as in the command line: starting a new research ends the current one, also on the server,
+    // so a reload does not bring it back.
+    try {
+      await api.clearSession();
+    } catch (reason) {
+      setError(messageOf(reason));
+      setRequest(null);
+      setPhase("error");
+      return;
+    }
+    setSession(null);
+    setRequest(null);
+    setError(null);
+    setTicked([]);
     setOpenPaper(null);
     setFailure(null);
+    setQuestion("");
+    setPapersText("");
+    setPhase("initial");
   }
 
   const home = phase === "initial";
@@ -149,14 +163,14 @@ export default function App() {
   return (
     <div className={`app ${home ? "is-home" : "is-chat"} ${paper ? "has-panel" : ""}`}>
       <header className="topbar">
-        <a className="brand" href={demo ? "?demo=initial" : "./"}>
+        <span className="brand">
           <span className="brand-mark" aria-hidden="true">L</span>LitScout
-        </a>
+        </span>
         <span className={`status ${busy ? "status-busy" : ""}`} aria-live="polite">
           <span className="status-text">{busy ? "Working" : "Ready"}</span>
         </span>
         {!home && (
-          <button type="button" className="pill" onClick={newResearch} disabled={busy}>
+          <button type="button" className="pill" onClick={() => void newResearch()} disabled={busy}>
             <Compose /> New research
           </button>
         )}

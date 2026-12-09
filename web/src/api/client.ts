@@ -4,6 +4,7 @@ export interface Api {
   getSession(): Promise<SessionResponse>;
   research(body: ResearchBody): Promise<SessionResponse>;
   chat(body: ChatBody): Promise<ChatResponse>;
+  clearSession(): Promise<SessionResponse>;
 }
 
 export class ApiError extends Error {
@@ -15,12 +16,12 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(path: string, body?: unknown): Promise<T> {
+async function call<T>(path: string, body?: unknown, method?: string): Promise<T> {
   let response: Response;
   try {
     // No timeout on purpose: a search takes a minute or more, and the server answers when it is done.
     response = await fetch(path, {
-      method: body === undefined ? "GET" : "POST",
+      method: method ?? (body === undefined ? "GET" : "POST"),
       headers: { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -46,4 +47,5 @@ export const httpApi: Api = {
   getSession: () => call<SessionResponse>("/api/session"),
   research: (body) => call<SessionResponse>("/api/research", body),
   chat: (body) => call<ChatResponse>("/api/chat", body),
+  clearSession: () => call<SessionResponse>("/api/session", undefined, "DELETE"),
 };
