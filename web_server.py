@@ -30,6 +30,8 @@ CHAT_TOOLS = ["rephrase", "follow_up", "summary", "add_doi", "citations", "expor
 # from, so a name with a folder in it (or "..") could write somewhere else.
 FILE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_. -]{0,99}$")
 PAGE_FOLDER = Path(__file__).resolve().parent / "web" / "dist"
+# Exports from the page always land here (ignored by git), whatever folder the server was started from.
+EXPORT_FOLDER = Path(__file__).resolve().parent / "exports"
 
 
 
@@ -68,6 +70,7 @@ class ChatBody(BaseModel):
     length: int | None = None
     style: str | None = None
     file_name: str | None = None
+    add_anyway: bool = False
 
 
 def reset_session():
@@ -192,6 +195,13 @@ def chat(body: ChatBody):
                 # the same shape the router returns; never a folder, so export saves where the CLI would.
                 choice = {"tool": body.tool, "length": body.length or SESSION["length"], "style": body.style,
                           "file_name": body.file_name, "directory": None}
+                if body.tool == "add_doi":
+                    # Not None: the page asks "add it anyway?" itself, so add_doi must not wait for input().
+                    choice["add_anyway"] = body.add_anyway
+                if body.tool == "export":
+                    # The Save button is the researcher's choice to export, so export_summary does not ask.
+                    choice["directory"] = str(EXPORT_FOLDER)
+                    choice["confirmed"] = True
             else:
                 choice = route(message, HISTORY, SESSION["length"])
             reply = run_tool(choice, message, SESSION, answer_request)

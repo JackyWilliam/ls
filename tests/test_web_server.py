@@ -213,8 +213,12 @@ class WebServerTests(unittest.TestCase):
                                                        "file_name": "snow.txt"})
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(run_tool.call_args.args[0]["file_name"], "snow.txt")
-        self.assertIsNone(run_tool.call_args.args[0]["directory"])
+        choice = run_tool.call_args.args[0]
+        self.assertEqual(choice["file_name"], "snow.txt")
+        # Exports from the page go to one known folder, whatever folder the server was started from.
+        self.assertEqual(choice["directory"], str(web_server.EXPORT_FOLDER))
+        # The Save button is the researcher's choice to export, so the tool does not ask in the terminal.
+        self.assertTrue(choice["confirmed"])
 
     @patch("web_server.run_tool")
     @patch("web_server.answer_request", side_effect=fake_state)
@@ -273,6 +277,15 @@ class WebServerTests(unittest.TestCase):
         choice, message = run_tool.call_args.args[:2]
         self.assertEqual(choice["tool"], "follow_up")
         self.assertEqual(message, "compare papers 1 and 2")
+
+    @patch("web_server.run_tool", return_value="Added as number 9: A paper")
+    @patch("web_server.answer_request", side_effect=fake_state)
+    def test_add_anyway_is_passed_to_the_add_doi_tool(self, _, run_tool):
+        self.research()
+        self.client.post("/api/chat", json={"message": "add 1706.03762", "tool": "add_doi"})
+        self.assertFalse(run_tool.call_args.args[0]["add_anyway"])
+        self.client.post("/api/chat", json={"message": "add 1706.03762", "tool": "add_doi", "add_anyway": True})
+        self.assertTrue(run_tool.call_args.args[0]["add_anyway"])
 
 
 if __name__ == "__main__":

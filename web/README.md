@@ -40,10 +40,10 @@ been tested.
 | Search arXiv | `main.answer_request({"question", "papers"})` |
 | Ask LitScout (free text) | `llm.router.route`, then `llm.chat.run_tool`, as in the command-line chat |
 | Refine the question | `run_tool` with the `rephrase` tool |
-| Add a paper | `run_tool` with `add_doi` |
+| Add a paper (and "Add it anyway" when it does not fit) | `run_tool` with `add_doi` |
 | Summary | `run_tool` with `summary` |
 | Citation style menu (on the summary) | `run_tool` with `citations` |
-| Export .txt (on the summary) | `run_tool` with `export` and the file name you type (saved in the folder `web_server.py` was started from) |
+| Export .txt (on the summary) | `run_tool` with `export`, the file name you type, saved in `exports/` |
 | Compare (ticked papers) | `run_tool` with `follow_up` and "compare papers 1 and 3", as in the command-line chat |
 | New research | clears the server's session; LitScout keeps no history |
 

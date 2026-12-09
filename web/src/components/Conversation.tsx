@@ -50,7 +50,7 @@ const HAS_REFERENCES = /(^|\n)(References|Works Cited|Bibliography) \(/;
 
 type Item =
   | { kind: "user"; text: string }
-  | { kind: "reply"; tool: string; text: string }
+  | { kind: "reply"; tool: string; text: string; addAnyway?: string }
   | { kind: "summary"; text: string; latest: boolean }
   | { kind: "note"; text: string };
 
@@ -80,7 +80,12 @@ function layout(thread: Turn[], summaryActive: boolean): Item[] {
     } else if (answer.tool === "export" && !answer.text.startsWith("Sorry")) {
       items.push({ kind: "note", text: answer.text });
     } else {
-      items.push({ kind: "user", text: asked.text }, { kind: "reply", tool: answer.tool, text: answer.text });
+      // add_doi says why a paper does not fit and leaves it out; the researcher may still want it, so the
+      // newest such reply offers to send the same message again with add_anyway.
+      const offer = answer.tool === "add_doi" && answer.text.includes("does not seem to fit your question")
+        && index + 2 >= thread.length;
+      items.push({ kind: "user", text: asked.text },
+                 { kind: "reply", tool: answer.tool, text: answer.text, addAnyway: offer ? asked.text : undefined });
     }
   }
   // Only the summary the server still holds can change style or be exported. A new search (refine, or a
@@ -106,7 +111,15 @@ function ItemView({ item, session, busy, onChat }: {
               <span className="tool-label">Comparison</span>
             ) : TOOL_NAMES[item.tool] && <span className="tool-label">{TOOL_NAMES[item.tool]}</span>}
             <ReplyText text={item.text} />
-            <div className="reply-actions"><CopyButton text={item.text} /></div>
+            <div className="reply-actions">
+              {item.addAnyway && (
+                <button type="button" className="pill pill-small" disabled={busy}
+                        onClick={() => onChat({ message: item.addAnyway!, tool: "add_doi", add_anyway: true })}>
+                  Add it anyway
+                </button>
+              )}
+              <CopyButton text={item.text} />
+            </div>
           </>
         )}
       </div>

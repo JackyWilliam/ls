@@ -79,7 +79,7 @@ export function SummaryCard({ text, style, latest, busy, onChat }: Props) {
               }}>
                 <p className="popover-title">Export the summary</p>
                 <p className="muted">
-                  Saves this summary and its references as a text file in the folder LitScout runs from, on this computer. A file with the same name is replaced.
+                  Saves this summary and its references as a text file in the exports folder of the LitScout project, on this computer. A file with the same name is replaced.
                 </p>
                 <label className="field">
                   <span>File name</span>

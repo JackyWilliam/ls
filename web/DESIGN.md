@@ -79,15 +79,17 @@ That same text is the `message` passed to `run_tool`.
 
 ### No one types at the server
 
-`add_doi` and `export_summary` call `input()`. The server process reads standard input from
-`/dev/null`, so those calls take the branch the tools already have for "no one is typing":
+`add_doi` and `export_summary` ask the researcher with `input()` in the command line. Since 2026-12-09
+(changed with the project owner's permission) they take an optional argument instead, which only the
+page passes, so the command line still asks as before:
 
-- `add_doi` on a paper that does not fit: the answer is "no", the reply is "OK, I left that paper out."
-- `export_summary`: confirms, uses `summary.txt`, saves in the folder the server was started from,
-  and replies with the path.
+- `add_doi(..., add_anyway=False)` leaves a paper that does not fit out and says why; the page then
+  offers "Add it anyway", which sends the same message with `add_anyway=True`.
+- `export_summary(..., confirmed=True)` saves without asking (the Save button was the choice) and says
+  how many words were saved and whether typos were fixed. The page saves into the project's `exports/`
+  folder (ignored by git), with the file name typed on the summary card.
 
-The page shows these replies as they are. It offers no "add anyway" button and no browser download,
-because the existing tools do not support them from a non-interactive caller.
+The server still reads standard input from `/dev/null`, so no other `input()` can block it.
 
 ### HTTP endpoints
 

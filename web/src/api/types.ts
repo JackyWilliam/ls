@@ -97,4 +97,6 @@ export interface ChatBody {
   length?: number;
   style?: CitationStyle;
   file_name?: string;
+  /** add_doi only: add a paper even though it does not fit the question. */
+  add_anyway?: boolean;
 }

@@ -162,9 +162,11 @@ function demoReply(body: ChatBody, session: Session): { reply: string; tool: str
       return { tool: "citations", reply: SUMMARY_APA.replace("References (APA)", heading) };
     }
     case "export":
-      return { tool: "export", reply: `I saved your summary to /Users/you/ls/${body.file_name ?? "summary.txt"}` };
+      return { tool: "export", reply: `I saved your summary to /Users/you/ls/exports/${body.file_name ?? "summary.txt"} (98 words).` };
     case "add_doi":
-      return { tool: "add_doi", reply: "arXiv has no paper with the ID 2101.99999. The DOI is broken: no paper exists." };
+      return body.add_anyway
+        ? { tool: "add_doi", reply: "Added as number 7: Sample: A paper about something else (http://arxiv.org/abs/0000.00009v1)" }
+        : { tool: "add_doi", reply: "Sample: A paper about something else does not seem to fit your question. It is about something else. I left it out." };
     case "rephrase":
       return { tool: "rephrase", reply: `I searched again with the new question: "${session.spoken} ${body.message}"` };
     case "summary":

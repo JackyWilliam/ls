@@ -4,3 +4,6 @@ __pycache__/
 .venv/
 web/node_modules/
 web/dist/
+# Summaries saved by the export tool (the web page saves into exports/).
+exports/
+summary.txt
