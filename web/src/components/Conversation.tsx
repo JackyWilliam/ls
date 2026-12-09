@@ -341,7 +341,12 @@ export function Conversation(props: Props) {
           <UserMessage text={pending.message} />
           <div className="msg msg-bot">
             <Avatar />
-            <div className="msg-body"><span className="typing" aria-label="LitScout is working"><i /><i /><i /></span></div>
+            <div className="msg-body">
+              <span className="typing" aria-label="LitScout is working"><i /><i /><i /></span>
+              {pending.tool === "rephrase" && (
+                <p className="quiet">LitScout is searching arXiv again with the new question. This takes a few minutes.</p>
+              )}
+            </div>
           </div>
         </>
       )}
