@@ -243,6 +243,24 @@ class WebServerTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 409)
 
+    @patch("web_server.answer_request")
+    def test_session_passes_on_what_answer_request_returns(self, answer):
+        state = fake_state({"question": "umm snow?", "papers": []})
+        state["reports"] = [{"given": "10.48550/arXiv.2101.99999", "status": "broken", "note": "No paper exists.",
+                             "title": None, "link": None, "position": None, "reason": None}]
+        state["arxiv_complete"] = False
+        state["analysis"] = {"mode": "compare", "heading": None, "text": None, "error": "Needs two papers."}
+        state["papers"][0]["description"] = {"explanation": "Plain words.", "quote": "One.", "key_points": None,
+                                             "details": None}
+        answer.return_value = state
+
+        session = self.research().json()["session"]
+
+        self.assertEqual(session["reports"], state["reports"])
+        self.assertFalse(session["arxiv_complete"])
+        self.assertEqual(session["analysis"]["error"], "Needs two papers.")
+        self.assertEqual(session["papers"][0]["description"]["explanation"], "Plain words.")
+
 
 if __name__ == "__main__":
     unittest.main()

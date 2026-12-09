@@ -9,6 +9,14 @@ export function ReplyText({ text }: { text: string }) {
         if (block.kind === "list") {
           return <ul key={index}>{block.items.map((item, i) => <li key={i}>{item}</li>)}</ul>;
         }
+        if (block.kind === "section") {
+          return (
+            <div key={index} className="section">
+              <p className="section-heading">{block.heading}</p>
+              <ul>{block.items.map((item, i) => <li key={i}>{item}</li>)}</ul>
+            </div>
+          );
+        }
         if (block.kind === "references") {
           return (
             <div key={index} className="refs">

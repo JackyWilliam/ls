@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
-import type { ChatBody, Paper, Phase, ResearchBody, Session, Turn } from "../api/types";
+import type { Analysis, ChatBody, Paper, Phase, Report, ResearchBody, Session, Turn } from "../api/types";
 import { elapsed, paperKey, TOOL_NAMES } from "../format";
-import { NotReturned } from "./NotReturned";
 import { PaperCard } from "./PaperCard";
 import { CopyButton } from "./CopyButton";
 import { ReplyText } from "./ReplyText";
@@ -135,8 +134,84 @@ function Searching({ startedAt }: { startedAt: number | null }) {
   );
 }
 
-function Results({ session, openPaper, ticked, busy, onOpen, onTick }: {
-  session: Session; openPaper: string | null; ticked: string[]; busy: boolean;
+const REPORT_TAGS: Record<Report["status"], { label: string; tone: string }> = {
+  fits: { label: "In the ranking", tone: "tag-blue" },
+  unfit: { label: "Real paper, left out", tone: "" },
+  broken: { label: "Broken DOI", tone: "tag-red" },
+  unchecked: { label: "Not checked", tone: "tag-amber" },
+};
+
+/** The PAPERS RECOMMENDED TO YOU part of the command line, one row per paper the researcher gave. */
+function Reports({ reports, papers, onOpen }: { reports: Report[]; papers: Paper[]; onOpen(paper: Paper): void }) {
+  return (
+    <div className="card-soft">
+      <p className="card-soft-title">Papers recommended to you</p>
+      <ul className="reports">
+        {reports.map((report, index) => {
+          const ranked = report.position ? papers[report.position - 1] : undefined;
+          return (
+            <li key={`${report.given}-${index}`}>
+              <div className="report-head">
+                <span className="mono report-given">{report.given}</span>
+                <span className={`tag ${REPORT_TAGS[report.status].tone}`}>{REPORT_TAGS[report.status].label}</span>
+              </div>
+              {report.title && (
+                <p className="report-text">
+                  Real paper: {report.link ? <a href={report.link} target="_blank" rel="noreferrer">{report.title}</a> : report.title}.
+                </p>
+              )}
+              {report.note && <p className="report-text">{report.note}</p>}
+              {report.status === "fits" && report.position && (
+                <p className="report-text">
+                  It fits your question, so it is{" "}
+                  {ranked ? (
+                    <button type="button" className="text-button inline" onClick={() => onOpen(ranked)}>
+                      number {report.position} in the ranking
+                    </button>
+                  ) : `number ${report.position} in the ranking`}.
+                </p>
+              )}
+              {report.status === "unfit" && (
+                <p className="report-text">It does not fit your question, so it is left out. {report.reason}</p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/** The comparison or synthesis printed after the ranking. P1, P2 ... are the selected papers, in the order sent. */
+function AnalysisCard({ analysis, papers, selected }: { analysis: Analysis; papers: Paper[]; selected?: string[] }) {
+  const title = analysis.heading === "MULTI-PAPER SYNTHESIS" ? "Synthesis of the selected papers" : "Comparison of the selected papers";
+  const legend = (selected ?? [])
+    .map((key) => papers.find((paper) => paper.doi === key || paper.arxiv_id === key || paper.title === key))
+    .filter((paper): paper is Paper => paper !== undefined);
+  return (
+    <div className="card-soft analysis">
+      <p className="card-soft-title">{title}</p>
+      {analysis.text ? (
+        <>
+          <ReplyText text={analysis.text} />
+          {legend.length > 0 && (
+            <ul className="legend">
+              {legend.map((paper, index) => (
+                <li key={paper.position}><span className="sentence-label">P{index + 1}</span>{paper.title}</li>
+              ))}
+            </ul>
+          )}
+          <div className="reply-actions"><CopyButton text={analysis.text} /></div>
+        </>
+      ) : (
+        <p className="quiet">{analysis.error}</p>
+      )}
+    </div>
+  );
+}
+
+function Results({ session, openPaper, ticked, busy, selected, onOpen, onTick }: {
+  session: Session; openPaper: string | null; ticked: string[]; busy: boolean; selected?: string[];
   onOpen(paper: Paper): void; onTick(key: string): void;
 }) {
   const recommended = session.papers.filter((paper) => paper.recommended).length;
@@ -152,23 +227,22 @@ function Results({ session, openPaper, ticked, busy, onOpen, onTick }: {
         {session.mode && <span className="chip">Mode: {session.mode}</span>}
       </div>
 
-      {session.entries.length > 0 && (
+      {session.arxiv_complete === false && (
+        <p className="card-soft quiet-card">
+          arXiv stopped answering during the search, so this list comes from fewer searches than planned.
+        </p>
+      )}
+
+      {session.reports.length > 0 ? (
+        <Reports reports={session.reports} papers={session.papers} onOpen={onOpen} />
+      ) : session.entries.length > 0 && (
         <div className="card-soft">
           <p className="card-soft-title">Papers recommended to you</p>
           <ul className="entries">{session.entries.map((entry) => <li key={entry} className="mono">{entry}</li>)}</ul>
-          <NotReturned
-            what="Check result for each paper"
-            note="main.py prints whether each one is real and fits, real but left out (and why), or broken, but does not return it. A paper that fits shows below as Recommended to you."
-          />
         </div>
       )}
 
-      {session.mode === "compare" && (
-        <NotReturned
-          what="Comparison of the selected papers"
-          note="main.py prints the cross-paper analysis but does not return it. When the new ranking no longer holds two of the selected papers, it prints that instead."
-        />
-      )}
+      {session.analysis && <AnalysisCard analysis={session.analysis} papers={session.papers} selected={selected} />}
 
       <ol className="papers">
         {session.papers.map((paper, index) => (
@@ -240,7 +314,7 @@ export function Conversation(props: Props) {
           )}
           {phase === "results" && session && (
             <Results session={session} openPaper={props.openPaper} ticked={props.ticked} busy={props.busy}
-                     onOpen={props.onOpen} onTick={props.onTick} />
+                     selected={request?.selected_papers} onOpen={props.onOpen} onTick={props.onTick} />
           )}
         </div>
       </div>

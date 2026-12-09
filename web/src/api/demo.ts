@@ -44,6 +44,16 @@ function paper(position: number, id: string, title: string, authors: string[], y
     fits: true,
     strict: true,
     reason: "It covers every part of your question: self-driving cars, road, snow.",
+    description: {
+      explanation: "Sample explanation in plain words, written from this paper's abstract only.",
+      quote: sentences[0],
+      key_points: sentences.slice(0, 3).map((sentence, index) => `- ${sentence} [S${index + 1}]`).join("\n"),
+      details: {
+        task: { value: "Sample task", quote: sentences[0] },
+        method: { value: "Sample method", quote: sentences[1] ?? sentences[0] },
+        results: { value: "Sample result", quote: sentences[sentences.length - 1] },
+      },
+    },
     ...extra,
   };
 }
@@ -99,11 +109,35 @@ const SUMMARY_APA =
   "Sample, A., Example, B., & Placeholder, C. (2022). Sample: Finding lane markings on snow-covered roads with camera and LiDAR fusion. arXiv. https://doi.org/10.48550/arXiv.0000.00001\n" +
   "Unknown. (n.d.). Sample: Radar keeps working when cameras are blinded by snow. arXiv. https://doi.org/10.48550/arXiv.0000.00004";
 
+// The explainer failing on one paper, as the command line allows: that part is simply not printed.
+PAPERS[3].description = { ...PAPERS[3].description!, explanation: null, quote: null };
+
+const REPORTS: Session["reports"] = [
+  { given: "10.48550/arXiv.0000.00002", status: "fits", note: "", title: PAPERS[1].title, link: PAPERS[1].link,
+    position: 2, reason: null },
+  { given: "10.48550/arXiv.1706.03762", status: "unfit", note: "", title: "Sample: A paper about something else",
+    link: "http://arxiv.org/abs/0000.00009v1", position: null,
+    reason: "Its title and abstract say nothing about self-driving cars, road, snow." },
+  { given: "10.48550/arXiv.2101.99999", status: "broken", note: "arXiv has no paper with the ID 2101.99999. The DOI is broken: no paper exists.",
+    title: null, link: null, position: null, reason: null },
+];
+
+const ANALYSIS = {
+  mode: "compare",
+  heading: "CROSS-PAPER ANALYSIS",
+  text: "Shared findings:\n- Snow hides what cameras rely on, so both papers add LiDAR. [P1:S1; P2:S1]\n\n" +
+    "Key differences:\n- One finds lanes, the other removes snow points. [P1:S2; P2:S2]",
+  error: null,
+};
+
 function sampleSession(): Session {
   return {
     spoken: SPOKEN,
     question: QUESTION,
-    entries: ["10.48550/arXiv.0000.00002", "10.48550/arXiv.2101.99999"],
+    entries: ["10.48550/arXiv.0000.00002", "10.48550/arXiv.1706.03762", "10.48550/arXiv.2101.99999"],
+    reports: REPORTS,
+    arxiv_complete: true,
+    analysis: null,
     papers: PAPERS.map((item) => ({ ...item })),
     summary: "sample",
     length: 150,
@@ -146,7 +180,7 @@ function demoReply(body: ChatBody, session: Session): { reply: string; tool: str
 
 export function demoSetup(state: DemoState): { api: Api; boot: Boot } {
   let session: Session | null = state === "results" ? sampleSession() : null;
-  const empty = (): Session => ({ ...sampleSession(), papers: [], thread: [], summary: null, entries: [] });
+  const empty = (): Session => ({ ...sampleSession(), papers: [], thread: [], summary: null, entries: [], reports: [] });
 
   const api: Api = {
     async getSession() {
@@ -156,7 +190,8 @@ export function demoSetup(state: DemoState): { api: Api; boot: Boot } {
       if (state === "searching") return new Promise(() => {});   // stays in the searching state
       await wait(2200);
       if (state === "error") throw new ApiError(502, ERROR_TEXT);
-      session = state === "empty" ? empty() : { ...sampleSession(), thread: [], mode: body.mode ?? null };
+      session = state === "empty" ? empty()
+        : { ...sampleSession(), thread: [], mode: body.mode ?? null, analysis: body.mode === "compare" ? ANALYSIS : null };
       return { busy: false, session };
     },
     async clearSession() {
@@ -183,7 +218,7 @@ export function demoSetup(state: DemoState): { api: Api; boot: Boot } {
     session: state === "results" ? session : state === "empty" ? empty() : null,
     error: state === "error" ? ERROR_TEXT : null,
     question: state === "initial" ? "" : SPOKEN,
-    papersText: state === "initial" ? "" : "10.48550/arXiv.0000.00002\n10.48550/arXiv.2101.99999",
+    papersText: state === "initial" ? "" : "10.48550/arXiv.0000.00002\n10.48550/arXiv.1706.03762\n10.48550/arXiv.2101.99999",
   };
   return { api, boot };
 }

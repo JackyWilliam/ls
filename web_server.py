@@ -89,6 +89,11 @@ def session_json():
         "summary": SESSION.get("summary"),
         "length": SESSION.get("length"),
         "style": SESSION.get("style"),
+        # What main.answer_request now returns besides the papers. .get, because a session made before that
+        # change, or by a tool that rebuilds it, may not have them.
+        "reports": SESSION.get("reports", []),
+        "arxiv_complete": SESSION.get("arxiv_complete", True),
+        "analysis": SESSION.get("analysis"),
         "mode": MODE,
         "thread": THREAD,
     }

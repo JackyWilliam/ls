@@ -39,7 +39,8 @@ export function elapsed(seconds: number): string {
 export type Block =
   | { kind: "text"; text: string }
   | { kind: "list"; items: string[] }
-  | { kind: "references"; heading: string; items: string[] };
+  | { kind: "references"; heading: string; items: string[] }
+  | { kind: "section"; heading: string; items: string[] };
 
 /**
  * Splits a chat reply into paragraphs, bullet lists and a reference list, so the page can lay it out.
@@ -54,6 +55,10 @@ export function replyBlocks(text: string): Block[] {
     if (lines.length > 0 && lines.every((line) => line.startsWith("- "))) {
       return { kind: "list", items: lines.map((line) => line.slice(2)) };
     }
+    // A titled list, as the cross-paper analysis writes its sections: "Shared findings:" then "- ..." lines.
+    if (lines.length > 1 && lines[0].endsWith(":") && lines.slice(1).every((line) => line.startsWith("- "))) {
+      return { kind: "section", heading: lines[0].slice(0, -1), items: lines.slice(1).map((line) => line.slice(2)) };
+    }
     return { kind: "text", text: chunk };
   });
 }
@@ -65,3 +70,21 @@ export const TOOL_NAMES: Record<string, string> = {
   rephrase: "Refine question",
   export: "Export",
 };
+
+export interface KeyPoint {
+  text: string;
+  label: string;
+}
+
+/** The summarizer's "- point [S2]" lines as text and sentence label, the label being the evidence in the abstract. */
+export function keyPoints(text: string | null | undefined): KeyPoint[] {
+  if (!text) return [];
+  return text
+    .split("\n")
+    .map((line) => line.replace(/^\s*-\s*/, "").trim())
+    .filter(Boolean)
+    .map((line) => {
+      const match = line.match(/^(.*?)\s*\[(S\d+)\]$/);
+      return match ? { text: match[1], label: match[2] } : { text: line, label: "" };
+    });
+}

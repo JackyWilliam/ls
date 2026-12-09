@@ -5,6 +5,33 @@ export type CitationStyle = "APA" | "MLA" | "Chicago";
 export type ChatTool = "rephrase" | "summary" | "add_doi" | "citations" | "export";
 export type Phase = "initial" | "searching" | "results" | "empty" | "error";
 
+/** What main.describe() printed about one ranked paper. A part a tool could not make is null. */
+export interface Description {
+  explanation: string | null;
+  quote: string | null;
+  key_points: string | null;
+  details: Partial<Record<"task" | "data" | "method" | "results", { value: string; quote: string }>> | null;
+}
+
+/** One recommended paper as checked by main.check_citations. */
+export interface Report {
+  given: string;
+  status: "fits" | "unfit" | "broken" | "unchecked";
+  note: string;
+  title: string | null;
+  link: string | null;
+  position: number | null;
+  reason: string | null;
+}
+
+/** The comparison or synthesis a search was asked for: its text, or why there is none. */
+export interface Analysis {
+  mode: string;
+  heading: string | null;
+  text: string | null;
+  error: string | null;
+}
+
 export interface Paper {
   position: number;
   title: string;
@@ -20,6 +47,8 @@ export interface Paper {
   reason?: string;
   recommended?: boolean;
   weaker?: boolean;
+  /** Missing for a paper added in the chat: the command line does not describe those either. */
+  description?: Description;
 }
 
 export interface Turn {
@@ -37,6 +66,9 @@ export interface Session {
   summary: string | null;
   length: number;
   style: CitationStyle;
+  reports: Report[];
+  arxiv_complete: boolean;
+  analysis: Analysis | null;
   mode: string | null;
   thread: Turn[];
 }
