@@ -204,12 +204,36 @@ def _sentence_label(value):
     return label if re.fullmatch(r"S\d+", label) else None
 
 
+def _drop_paper_labels(text, paper_count):
+    """Removes the labels P1, P2 ... from a claim that will be cited with [1], [2]. Returns None when one
+    is left in the middle of the sentence, where cutting it out would break the sentence."""
+    # Longest numbers first, so P12 is not read as P1. "\b" keeps a term such as "P300" from matching.
+    label = r"P(?:%s)\b" % "|".join(str(number) for number in range(paper_count, 0, -1))
+    labels = rf"(?:papers?\s+)?{label}(?:\s*(?:,|and|&)\s*{label})*"
+    # Lead-ins that only point at papers: ", as demonstrated by P1 and P2", "In P2, ", "(P1)".
+    text = re.sub(rf"\s*,?\s*\b(?:as\s+)?(?:demonstrated|shown|reported|noted|found|described|seen|"
+                  rf"discussed|mentioned|suggested|highlighted)\s+(?:by|in)\s+{labels}", "", text, flags=re.I)
+    text = re.sub(rf"^\s*(?:in|according to|from)\s+{labels}\s*,\s*", "", text, flags=re.I)
+    text = re.sub(rf"\s*\(\s*{labels}\s*\)", "", text)
+    text = re.sub(r"\s+([.,;:])", r"\1", text)
+    text = re.sub(r"^[\s,;:]+", "", text).strip()
+    if not text or re.search(rf"\b{label}", text):
+        return None
+    return text[0].upper() + text[1:]
+
+
 def _render_claim(claim, papers, minimum_papers=1, detailed_citations=True):
     if not isinstance(claim, dict) or not isinstance(claim.get("text"), str):
         return None
     text = " ".join(claim["text"].split())
     # Python owns citation formatting; model-written tags are removed to prevent false citations.
     text = re.sub(r"\s*\[P?\d+(?::S\d+)?(?:\s*;\s*P?\d+(?::S\d+)?)*\]", "", text).strip()
+    if not detailed_citations:
+        # The [1], [2] citations give no P labels to the reader, so a label in the text points at nothing.
+        # The comparison keeps them: it lists P1, P2 ... with their papers.
+        text = _drop_paper_labels(text, len(papers))
+        if text is None:
+            return None
     evidence = claim.get("evidence")
     if not text or not isinstance(evidence, list):
         return None
