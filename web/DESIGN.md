@@ -144,7 +144,8 @@ earlier three-area workspace, with the same content in each part).
    - Compare selected (two or more ticked) -> a new `/api/research` with `mode: "compare"`,
      `question` = the session's `spoken` (the same text `rephrase` starts from; `answer_request`
      cleans it again), `papers` = the session's `entries` (including DOIs added in the chat, as
-     `rephrase` does), and `selected_papers` as arXiv IDs. As in the CLI this runs the whole search
+     `rephrase` does), and `selected_papers` as the ticked papers' DOIs (`main.choose_papers` matches
+     an arXiv ID only with its version, such as `2006.11239v2`; a DOI has none). As in the CLI this runs the whole search
      again and starts a new session; the button asks for a second click and says so first. If the new ranking no longer
      holds two of the ticked papers, `answer_request` only prints that; the page shows the new
      results as they come back. The comparison itself is only printed, so the page says

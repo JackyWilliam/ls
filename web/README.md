@@ -19,7 +19,12 @@ cd web && npm install && npm run build && cd ..
 .venv/bin/python web_server.py                                      # Windows: .venv\Scripts\python web_server.py
 ```
 
-Then open http://127.0.0.1:8000.
+Then open http://127.0.0.1:8000. (`.venv/bin/uvicorn web_server:app` works too; it does not print the
+"page not built" reminder.)
+
+A search takes a few minutes (about four on a laptop), and the page waits on one open request for that
+long. This works in Chrome; very slow searches in browsers with a shorter response timeout have not
+been tested.
 
 - **Preview without Ollama:** open http://127.0.0.1:8000/?demo=results (also `initial`, `searching`,
   `empty`, `error`). It uses made-up sample papers and says so on the page.
