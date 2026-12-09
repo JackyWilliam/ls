@@ -1,0 +1,45 @@
+# LitScout in the browser
+
+A one-page interface for the same LitScout that `main.py` runs. It calls the existing research and chat
+code through `web_server.py`; it adds no research logic. Design and known gaps: [DESIGN.md](DESIGN.md).
+`python3 main.py <file>` keeps working exactly as before.
+
+## Run it
+
+You need Python 3.10+, Node 18+, and Ollama with the `llama3.2` model running (as for `main.py`).
+
+```bash
+# once, from the project folder
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt -r requirements-web.txt   # Windows: .venv\Scripts\pip
+ollama pull llama3.2
+cd web && npm install && npm run build && cd ..
+
+# every time
+.venv/bin/python web_server.py                                      # Windows: .venv\Scripts\python web_server.py
+```
+
+Then open http://127.0.0.1:8000.
+
+- **Preview without Ollama:** open http://127.0.0.1:8000/?demo=results (also `initial`, `searching`,
+  `empty`, `error`). It uses made-up sample papers and says so on the page.
+- **Working on the page:** keep `web_server.py` running and run `npm run dev` in `web/`; Vite serves the
+  page with live reload and passes `/api` calls to the server.
+- **Tests:** `.venv/bin/python -m unittest discover -s tests` (the web tests are skipped where FastAPI
+  is not installed).
+
+## What the page can do
+
+| On the page | Code it runs |
+|---|---|
+| Search arXiv | `main.answer_request({"question", "papers"})` |
+| Ask LitScout (free text) | `llm.router.route`, then `llm.chat.run_tool`, as in the command-line chat |
+| Refine the question | `run_tool` with the `rephrase` tool |
+| Add a paper | `run_tool` with `add_doi` |
+| Summary | `run_tool` with `summary` |
+| APA / MLA / Chicago | `run_tool` with `citations` |
+| Save summary.txt | `run_tool` with `export` (saves in the folder `web_server.py` was started from) |
+| Compare selected | `main.answer_request` with `"mode": "compare"` and `"selected_papers"` |
+
+Anything the command line prints but the code does not return is marked on the page as
+"Not returned by the backend".
