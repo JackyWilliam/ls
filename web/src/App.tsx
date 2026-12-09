@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, httpApi } from "./api/client";
 import { demoSetup, demoStateFromUrl } from "./api/demo";
-import type { ChatBody, Phase, ResearchBody, Session } from "./api/types";
-import { AskPanel, parsePaperList } from "./components/AskPanel";
-import { ContinuePanel, type ChatFailure, type Pending } from "./components/ContinuePanel";
-import { DemoBanner, DemoBar } from "./components/DemoBar";
-import { PaperDetail } from "./components/PaperDetail";
-import { Recommended, ResultsHeader, ResultsList } from "./components/ResultsList";
-import { EmptyView, ErrorView, InitialView, SearchingView } from "./components/StatusViews";
+import type { ChatBody, Paper, Phase, ResearchBody, Session } from "./api/types";
+import { Composer } from "./components/Composer";
+import { Conversation, type ChatFailure, type Pending } from "./components/Conversation";
+import { DemoBar } from "./components/DemoBar";
+import { Home, parsePaperList } from "./components/Home";
+import { Compose } from "./components/Icons";
+import { PaperPanel } from "./components/PaperPanel";
 import { paperKey } from "./format";
 
 const demoState = demoStateFromUrl();
@@ -30,14 +30,15 @@ export default function App() {
   const [error, setError] = useState<string | null>(demo?.boot.error ?? null);
   const [question, setQuestion] = useState(demo?.boot.question ?? "");
   const [papersText, setPapersText] = useState(demo?.boot.papersText ?? "");
-  const [lastRequest, setLastRequest] = useState<ResearchBody | null>(
+  const [request, setRequest] = useState<ResearchBody | null>(
     demo && demo.boot.question ? { question: demo.boot.question, papers: parsePaperList(demo.boot.papersText) } : null,
   );
   const [startedAt, setStartedAt] = useState<number | null>(demoState === "searching" ? Date.now() - 37_000 : null);
-  const [selected, setSelected] = useState<number | null>(demo?.boot.session?.papers[0]?.position ?? null);
+  const [openPaper, setOpenPaper] = useState<number | null>(null);
   const [ticked, setTicked] = useState<string[]>([]);
   const [pending, setPending] = useState<Pending | null>(null);
   const [failure, setFailure] = useState<ChatFailure | null>(null);
+  const bottom = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (demo) return;
@@ -50,7 +51,6 @@ export default function App() {
         }
         setSession(response.session);
         setPhase(phaseFor(response.session));
-        setSelected(response.session?.papers[0]?.position ?? null);
         if (response.session) setQuestion(response.session.spoken);
       },
       (reason) => {
@@ -60,6 +60,12 @@ export default function App() {
     );
   }, []);
 
+  // New turns appear at the bottom, as in a chat.
+  const turns = session?.thread.length ?? 0;
+  useEffect(() => {
+    if (pending || failure || turns > 0) bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [turns, pending, failure]);
+
   const busy = phase === "searching" || pending !== null;
 
   async function runSearch(body: ResearchBody) {
@@ -67,15 +73,15 @@ export default function App() {
     setStartedAt(Date.now());
     setError(null);
     setSession(null);
-    setSelected(null);
+    setOpenPaper(null);
     setTicked([]);
     setFailure(null);
-    setLastRequest(body);
+    setRequest(body);
+    window.scrollTo({ top: 0 });
     try {
       const response = await api.research(body);
       setSession(response.session);
       setPhase(phaseFor(response.session));
-      setSelected(response.session?.papers[0]?.position ?? null);
     } catch (reason) {
       setError(messageOf(reason));
       setPhase("error");
@@ -85,16 +91,18 @@ export default function App() {
   async function runChat(body: ChatBody) {
     setPending({ message: body.message, tool: body.tool });
     setFailure(null);
+    const before = session?.question;
     try {
       const response = await api.chat(body);
       setSession(response.session);
-      if (response.tool === "rephrase") {
-        // A new search ran: the old positions and ticks no longer point at the same papers.
-        setSelected(response.session.papers[0]?.position ?? null);
+      // rephrase answers with an error text and leaves the session as it was when its search fails,
+      // so only a changed question means the list was replaced.
+      if (response.tool === "rephrase" && response.session.question !== before) {
+        setOpenPaper(null);
         setTicked([]);
         setQuestion(response.session.spoken);
       }
-      if (response.session.papers.length === 0) setPhase("empty");
+      setPhase(phaseFor(response.session));
     } catch (reason) {
       setFailure({ message: body.message, error: messageOf(reason) });
     } finally {
@@ -102,9 +110,9 @@ export default function App() {
     }
   }
 
-  const selectedPaper = useMemo(
-    () => session?.papers.find((paper) => paper.position === selected) ?? null,
-    [session, selected],
+  const paper = useMemo(
+    () => session?.papers.find((item) => item.position === openPaper) ?? null,
+    [session, openPaper],
   );
 
   function toggleTick(key: string) {
@@ -118,69 +126,76 @@ export default function App() {
     void runSearch({ question: session.spoken, papers: session.entries, mode: "compare", selected_papers: ticked });
   }
 
-  const compact = phase !== "initial";
+  function newResearch() {
+    setPhase("initial");
+    setQuestion("");
+    setPapersText("");
+    setOpenPaper(null);
+    setFailure(null);
+  }
+
+  const home = phase === "initial";
+  const liveTicks = session ? ticked.filter((key) => session.papers.some((item) => paperKey(item) === key)) : [];
 
   return (
-    <div className={`app phase-${phase}`}>
-      {demo && <DemoBanner />}
+    <div className={`app ${home ? "is-home" : "is-chat"} ${paper ? "has-panel" : ""}`}>
       <header className="topbar">
-        <a className="wordmark" href={demo ? "?demo=initial" : "./"}>Lit<em>Scout</em></a>
-        <span className="topbar-note mono">arXiv · llama3.2 on this computer</span>
-        <span className={`status-dot ${busy ? "busy" : ""}`} aria-live="polite">
-          {busy ? "Working" : "Ready"}
+        <a className="brand" href={demo ? "?demo=initial" : "./"}>
+          <span className="brand-mark" aria-hidden="true">L</span>LitScout
+        </a>
+        <span className={`status ${busy ? "status-busy" : ""}`} aria-live="polite">
+          <span className="status-text">{busy ? "Working" : "Ready"}</span>
         </span>
+        {!home && (
+          <button type="button" className="pill" onClick={newResearch} disabled={busy}>
+            <Compose /> New research
+          </button>
+        )}
       </header>
-
-      <main className="page">
-        <AskPanel
-          question={question}
-          papersText={papersText}
-          onQuestion={setQuestion}
-          onPapersText={setPapersText}
-          busy={busy}
-          compact={compact}
-          onSubmit={() => void runSearch({ question: question.trim(), papers: parsePaperList(papersText) })}
-        />
-
-        {phase === "initial" && <InitialView />}
-        {phase === "searching" && <SearchingView startedAt={startedAt} question={lastRequest?.question ?? question} />}
-        {phase === "error" && (
-          <ErrorView message={error ?? "Something went wrong."} canRetry={lastRequest !== null}
-                     onRetry={() => lastRequest && void runSearch(lastRequest)} />
-        )}
-        {phase === "empty" && session && <EmptyView question={session.question} />}
-
-        {phase === "results" && session && (
-          <>
-            <ResultsHeader session={session} />
-            <div className="workspace">
-              <div className="list-column">
-                <Recommended entries={session.entries} />
-                <h2 className="section-title">Ranked papers <span className="mono muted">best match first</span></h2>
-                <ResultsList
-                  papers={session.papers}
-                  selected={selected}
-                  onSelect={setSelected}
-                  ticked={ticked.filter((key) => session.papers.some((paper) => paperKey(paper) === key))}
-                  onTick={toggleTick}
-                  disabled={busy}
-                />
-              </div>
-              <PaperDetail key={selectedPaper?.position ?? 0} paper={selectedPaper} />
-            </div>
-            <ContinuePanel
-              session={session}
-              pending={pending}
-              failure={failure}
-              busy={busy}
-              ticked={ticked}
-              onChat={(body) => void runChat(body)}
-              onCompare={compare}
-            />
-          </>
-        )}
-      </main>
       {demoState && <DemoBar state={demoState} />}
+
+      <main className="main">
+        {home ? (
+          <Home
+            question={question}
+            papersText={papersText}
+            onQuestion={setQuestion}
+            onPapersText={setPapersText}
+            busy={busy}
+            onSubmit={() => void runSearch({ question: question.trim(), papers: parsePaperList(papersText) })}
+          />
+        ) : (
+          <Conversation
+            phase={phase}
+            request={request}
+            session={session}
+            error={error}
+            startedAt={startedAt}
+            pending={pending}
+            failure={failure}
+            openPaper={openPaper}
+            ticked={liveTicks}
+            busy={busy}
+            onOpen={(item: Paper) => setOpenPaper(item.position === openPaper ? null : item.position)}
+            onTick={toggleTick}
+            onRetry={() => request && void runSearch(request)}
+            onEdit={() => {
+              if (request) {
+                setQuestion(request.question);
+                setPapersText(request.papers.join("\n"));
+              }
+              setPhase("initial");
+            }}
+          />
+        )}
+        <div ref={bottom} />
+      </main>
+
+      {!home && session && phase === "results" && (
+        <Composer session={session} busy={busy} tickedCount={liveTicks.length}
+                  onChat={(body) => void runChat(body)} onCompare={compare} />
+      )}
+      {paper && <PaperPanel key={paper.position} paper={paper} onClose={() => setOpenPaper(null)} />}
     </div>
   );
 }

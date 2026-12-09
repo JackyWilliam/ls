@@ -1,9 +1,14 @@
 import type { Paper } from "./api/types";
 
-export function authorsShort(authors: string[] | undefined): string {
-  if (!authors || authors.length === 0) return "Authors not given";
-  if (authors.length <= 3) return authors.join(", ");
-  return `${authors[0]} et al.`;
+/** "Jane Doe", "Jane Doe and Kim Lee", or "Jane Doe et al.", followed by the year when there is one. */
+export function byline(paper: Paper): string {
+  const authors = paper.authors ?? [];
+  const names =
+    authors.length === 0 ? "Authors not given"
+      : authors.length === 1 ? authors[0]
+        : authors.length === 2 ? `${authors[0]} and ${authors[1]}`
+          : `${authors[0]} et al.`;
+  return paper.year ? `${names}, ${paper.year}` : names;
 }
 
 export interface Sentence {
@@ -26,11 +31,37 @@ export function paperKey(paper: Paper): string {
   return paper.arxiv_id ? paper.arxiv_id.replace(/v\d+$/, "") : paper.title;
 }
 
-export function pad(position: number): string {
-  return String(position).padStart(2, "0");
-}
-
 export function elapsed(seconds: number): string {
   const minutes = Math.floor(seconds / 60);
   return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
 }
+
+export type Block =
+  | { kind: "text"; text: string }
+  | { kind: "list"; items: string[] }
+  | { kind: "references"; heading: string; items: string[] };
+
+/**
+ * Splits a chat reply into paragraphs, bullet lists and a reference list, so the page can lay it out.
+ * The text itself is shown exactly as the tool wrote it.
+ */
+export function replyBlocks(text: string): Block[] {
+  return text.split(/\n{2,}/).map((chunk): Block => {
+    const lines = chunk.split("\n").filter((line) => line.trim() !== "");
+    if (lines.length > 0 && /^(References|Works Cited|Bibliography) \(/.test(lines[0])) {
+      return { kind: "references", heading: lines[0], items: lines.slice(1) };
+    }
+    if (lines.length > 0 && lines.every((line) => line.startsWith("- "))) {
+      return { kind: "list", items: lines.map((line) => line.slice(2)) };
+    }
+    return { kind: "text", text: chunk };
+  });
+}
+
+export const TOOL_NAMES: Record<string, string> = {
+  summary: "Summary",
+  citations: "Citation style",
+  add_doi: "Add paper",
+  rephrase: "Refine question",
+  export: "Export",
+};

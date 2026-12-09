@@ -3,12 +3,12 @@
 
 export function NotReturned({ what, note }: { what: string; note: string }) {
   return (
-    <div className="slip" role="note">
-      <div className="slip-head">
-        <span className="slip-what">{what}</span>
-        <span className="slip-stamp">Not returned by the backend</span>
+    <div className="gap" role="note">
+      <div className="gap-head">
+        <span className="gap-what">{what}</span>
+        <span className="gap-tag">Not returned by the backend</span>
       </div>
-      <p className="slip-note">{note}</p>
+      <p className="gap-note">{note}</p>
     </div>
   );
 }

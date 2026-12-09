@@ -31,8 +31,8 @@ current research question, that looks and feels like an app.
 
 ## Constraints
 
-- Ollama with `llama3.2` must be running for real use, as for the CLI. A full search takes about a
-  minute or more.
+- Ollama with `llama3.2` must be running for real use, as for the CLI. A full search takes a few
+  minutes (about four on a laptop with `llama3.2`).
 - Local, single user: one browser tab talking to one Python process on the same computer.
 - Commits go in under the repository owner's GitHub account, without AI co-author lines.
 
@@ -110,23 +110,31 @@ A paper is sent as the dict the code holds (`title`, `link`, `doi`, `arxiv_id`, 
 
 ## The page
 
-Layout follows the agreed wireframe. Desktop: ask bar on top; ranked papers on the left, the selected
-paper on the right; "Continue research" below. Narrow screens (down to 320 px) stack everything.
+A conversation, like ChatGPT or TXYZ (chosen by the project owner on 2026-12-09; it replaces the
+earlier three-area workspace, with the same content in each part).
 
-1. **Ask.** Question box and a list of optional recommended papers (DOI, arXiv ID or link). Three
+- **Home:** a large centred prompt box with the examples under it.
+- **After asking:** one centred column. The researcher's question is a message on the right; LitScout's
+  answer below it holds the ranked papers. Every chat turn follows underneath, newest last.
+- **Composer:** fixed at the bottom, with the follow-up actions as buttons just above the text box.
+- **Paper panel:** clicking a paper opens it in a panel that slides in from the right (a full-screen
+  sheet on phones).
+- "New research" in the top bar goes back to the home prompt. Narrow screens down to 320 px work.
+
+1. **Ask** (home prompt). Question box and a list of optional recommended papers (DOI, arXiv ID or link). Three
    examples copied into the front end from `data/requests` (no DOIs: `01_snow_driving`; good DOIs:
    `07_diffusion_good_dois`; unrelated and broken: `09_snow_unrelated_and_broken`) fill the question
    and the paper list with one click; a paper given as `{doi, title}` contributes its `doi`.
    Submit runs `/api/research`.
-2. **Results.** "You asked" (spoken) and "Research question" (cleaned). Each ranked paper: position,
+2. **Results** (LitScout's first answer). "You asked" (spoken) and "Research question" (cleaned). Each ranked paper: position,
    title, authors and year, arXiv link, "Recommended to you" when `recommended`, "Weaker match" when
    `weaker`, and the reason ("Why it fits" or "Weaker match"). A checkbox per paper selects it for
-   comparison. Clicking a paper opens it on the right: link, DOI, reason and the numbered abstract
+   comparison. Clicking a paper opens the paper panel: link, DOI, reason and the numbered abstract
    ([S1], [S2], ...). The sections the CLI prints per paper (why read it with its quote, key points,
    task / data / method / results) appear with "Not returned by the backend".
    **Recommended papers:** the DOIs the researcher gave (`entries`) are listed; the check result for
    each appears as "Not returned by the backend", because `answer_request` does not return it.
-3. **Continue research** (one thread of replies, newest last):
+3. **Continue research** (the turns under the answer, sent from the bottom composer):
    - free text "Ask LitScout" -> router, as in the CLI chat;
    - Refine question -> `rephrase` (runs the search again; the list updates);
    - Add paper -> `add_doi`;
@@ -137,7 +145,7 @@ paper on the right; "Continue research" below. Narrow screens (down to 320 px) s
      `question` = the session's `spoken` (the same text `rephrase` starts from; `answer_request`
      cleans it again), `papers` = the session's `entries` (including DOIs added in the chat, as
      `rephrase` does), and `selected_papers` as arXiv IDs. As in the CLI this runs the whole search
-     again and starts a new session; the button says so before it runs. If the new ranking no longer
+     again and starts a new session; the button asks for a second click and says so first. If the new ranking no longer
      holds two of the ticked papers, `answer_request` only prints that; the page shows the new
      results as they come back. The comparison itself is only printed, so the page says
      "Not returned by the backend".
@@ -146,13 +154,13 @@ paper on the right; "Continue research" below. Narrow screens (down to 320 px) s
 
 | State | What the page shows |
 |---|---|
-| Initial | Ask area with example questions; empty results area explaining what will appear |
-| Searching | Inputs locked, elapsed time, the steps the CLI goes through (not live progress: the backend reports none) |
-| Results | As above |
-| No results | The CLI's own sentence: "No papers were found on arXiv for this question." |
-| Error | The backend's message, and a "Try again" button that keeps the inputs |
+| Initial | Home prompt with example questions |
+| Searching | The question as a message; LitScout's answer shows a working indicator, elapsed time and the steps the CLI goes through (not live progress: the backend reports none); composer locked |
+| Results | The answer holds the ranked papers |
+| No results | The answer is the CLI's own sentence: "No papers were found on arXiv for this question." |
+| Error | The answer is the backend's message, with "Try again" (same inputs) and "Edit question" |
 
-Each "Continue research" action has its own pending and error state inside the thread.
+Each follow-up action has its own pending (typing indicator) and error state in the conversation.
 
 ### Demo mode
 
@@ -161,9 +169,11 @@ Each "Continue research" action has its own pending and error state inside the t
 
 ### Look
 
-A calm reading tool rather than a dashboard: warm paper-white background, a serif for paper titles,
-a clean sans for the interface, monospace for IDs and sentence labels, one accent colour for actions.
-Details are left to the builder.
+Apple-like, as chosen by the project owner (references: TXYZ, ChatGPT, Apple). White page with light
+grey panels (#f5f5f7), near-black text (#1d1d1f), grey secondary text, one blue accent (#0071e3), the
+system font (SF Pro on a Mac), large rounded cards with very soft shadows, and a translucent top bar.
+Light theme only for now. Things the backend does not return are marked with a quiet grey tag.
+No middle dot ("·") is used as a separator anywhere on the page.
 
 ## Known gaps (for the team meeting; the page shows them as they are)
 
