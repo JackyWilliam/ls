@@ -1,0 +1,166 @@
+import unittest
+from unittest.mock import patch
+
+try:
+    from fastapi.testclient import TestClient
+except ImportError:
+    # The web interface has its own requirements (requirements-web.txt). Without them these tests
+    # are skipped, so the rest of the test suite still runs on a machine set up only for main.py.
+    raise unittest.SkipTest("fastapi is not installed")
+
+import arxiv_api
+import web_server
+
+
+def make_paper(arxiv_id, title):
+    return {"title": title, "abstract": "One. Two.", "numbered_abstract": "[S1] One.\n[S2] Two.",
+            "link": f"http://arxiv.org/abs/{arxiv_id}", "doi": f"10.48550/arXiv.{arxiv_id}",
+            "arxiv_id": arxiv_id, "authors": ["Jane Doe"], "year": "2020",
+            "fits": True, "reason": "It covers every part of your question: snow.", "strengths": [1.0]}
+
+
+def fake_state(request):
+    return {"spoken": request["question"], "question": "How do cars see in snow?",
+            "entries": request.get("papers") or [],
+            "papers": [make_paper("2001.00001", "Seeing through snow"), make_paper("2001.00002", "LiDAR in snow")]}
+
+
+SUMMARY_CHOICE = {"tool": "summary", "length": 150, "style": None, "file_name": None, "directory": None}
+
+
+class WebServerTests(unittest.TestCase):
+    def setUp(self):
+        web_server.reset_session()
+        self.client = TestClient(web_server.app)
+
+    def research(self, **body):
+        body.setdefault("question", "umm how do cars see in snow?")
+        body.setdefault("papers", [])
+        return self.client.post("/api/research", json=body)
+
+    @patch("web_server.answer_request", side_effect=fake_state)
+    def test_research_runs_answer_request_and_sets_chat_defaults(self, answer):
+        response = self.research(question="umm snow?", papers=["1706.03762"])
+
+        self.assertEqual(response.status_code, 200)
+        answer.assert_called_once_with({"question": "umm snow?", "papers": ["1706.03762"]})
+        session = response.json()["session"]
+        self.assertEqual(session["length"], 150)
+        self.assertEqual(session["style"], "APA")
+        self.assertIsNone(session["summary"])
+        self.assertEqual(session["thread"], [])
+        self.assertEqual(session["papers"][0]["position"], 1)
+        self.assertEqual(session["papers"][1]["title"], "LiDAR in snow")
+        self.assertEqual(self.client.get("/api/session").json()["session"]["question"], "How do cars see in snow?")
+
+    @patch("web_server.answer_request", side_effect=fake_state)
+    def test_research_passes_mode_and_selection(self, answer):
+        response = self.research(mode="compare", selected_papers=["2006.11239", "2112.10752"])
+
+        request = answer.call_args.args[0]
+        self.assertEqual(request["mode"], "compare")
+        self.assertEqual(request["selected_papers"], ["2006.11239", "2112.10752"])
+        self.assertEqual(response.json()["session"]["mode"], "compare")
+
+    @patch("web_server.answer_request")
+    def test_blank_question_is_422(self, answer):
+        response = self.research(question="   ")
+
+        self.assertEqual(response.status_code, 422)
+        answer.assert_not_called()
+
+    @patch("web_server.answer_request", side_effect=ValueError("the LLM gave no answer"))
+    def test_value_error_is_422_with_cli_text(self, _):
+        response = self.research()
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["detail"],
+                         "Sorry, that did not work. Please try again. the LLM gave no answer")
+
+    @patch("web_server.answer_request", side_effect=arxiv_api.ArxivAPIError("HTTP 429"))
+    def test_connection_error_is_502_with_cli_text(self, _):
+        response = self.research()
+
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.json()["detail"], "Sorry, arXiv or Ollama could not be reached. HTTP 429")
+
+    def test_other_error_is_500_with_type_and_clears_session(self):
+        with patch("web_server.answer_request", side_effect=fake_state):
+            self.research()
+        with patch("web_server.answer_request", side_effect=RuntimeError("boom")):
+            response = self.research()
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json()["detail"], "RuntimeError: boom")
+        self.assertIsNone(self.client.get("/api/session").json()["session"])
+
+    def test_chat_without_session_is_409(self):
+        response = self.client.post("/api/chat", json={"message": "summarize"})
+
+        self.assertEqual(response.status_code, 409)
+
+    @patch("web_server.run_tool", return_value="A summary [1].")
+    @patch("web_server.route")
+    @patch("web_server.answer_request", side_effect=fake_state)
+    def test_chat_free_text_uses_router(self, answer, route, run_tool):
+        # The history list keeps growing after each call, so the router's view of it is copied at call time.
+        seen = []
+        route.side_effect = lambda message, history, length: seen.append((message, list(history), length)) \
+            or SUMMARY_CHOICE
+        self.research()
+        first = self.client.post("/api/chat", json={"message": "summarize the papers"})
+        self.client.post("/api/chat", json={"message": "make it shorter"})
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.json()["reply"], "A summary [1].")
+        self.assertEqual(first.json()["tool"], "summary")
+        choice, message, state, research = run_tool.call_args_list[0].args
+        self.assertEqual(choice, SUMMARY_CHOICE)
+        self.assertEqual(message, "summarize the papers")
+        self.assertEqual(state["question"], "How do cars see in snow?")
+        self.assertIs(research, answer)
+        # The router gets the chat so far, as in llm/chat.py.
+        self.assertEqual(seen[0], ("summarize the papers", [], 150))
+        self.assertEqual(seen[1][1], [
+            {"role": "user", "content": "summarize the papers"},
+            {"role": "assistant", "content": "A summary [1]."}])
+        thread = first.json()["session"]["thread"]
+        self.assertEqual([turn["role"] for turn in thread], ["user", "litscout"])
+        self.assertEqual(thread[1]["text"], "A summary [1].")
+
+    @patch("web_server.run_tool", return_value="(Doe et al.)")
+    @patch("web_server.route")
+    @patch("web_server.answer_request", side_effect=fake_state)
+    def test_chat_button_builds_choice_without_router(self, _, route, run_tool):
+        self.research()
+        response = self.client.post("/api/chat", json={"message": "use MLA", "tool": "citations", "style": "MLA"})
+
+        self.assertEqual(response.status_code, 200)
+        route.assert_not_called()
+        self.assertEqual(run_tool.call_args.args[0], {"tool": "citations", "length": 150, "style": "MLA",
+                                                      "file_name": None, "directory": None})
+
+    @patch("web_server.answer_request", side_effect=fake_state)
+    def test_unknown_tool_or_style_is_422(self, _):
+        self.research()
+
+        self.assertEqual(self.client.post("/api/chat", json={"message": "x", "tool": "delete"}).status_code, 422)
+        self.assertEqual(self.client.post("/api/chat", json={"message": "x", "tool": "citations",
+                                                             "style": "IEEE"}).status_code, 422)
+
+    @patch("web_server.answer_request", side_effect=fake_state)
+    def test_busy_returns_409(self, answer):
+        web_server.LOCK.acquire()
+        try:
+            response = self.research()
+            busy = self.client.get("/api/session").json()["busy"]
+        finally:
+            web_server.LOCK.release()
+
+        self.assertEqual(response.status_code, 409)
+        self.assertTrue(busy)
+        answer.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

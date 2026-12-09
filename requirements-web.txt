@@ -1,0 +1,4 @@
+fastapi
+uvicorn
+# only for tests/test_web_server.py
+httpx

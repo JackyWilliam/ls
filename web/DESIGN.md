@@ -1,0 +1,206 @@
+# LitScout web interface: design
+
+Status: draft for approval, 2026-12-09. Branch `feature/web-ui`, based on `main@d3dff2c`.
+
+## Why
+
+LitScout works today as a command-line program (`main.py` plus the chat in `llm/chat.py`). For the
+course demo and video the team wants the same program in a browser: one page, built around one
+current research question, that looks and feels like an app.
+
+## Goals
+
+- One page where a researcher asks a question (with optional recommended arXiv papers), reads the
+  ranked papers, opens one paper's details, and carries on with the chat tools that exist today.
+- Every action on the page calls the code that already exists. The page adds no new research logic.
+- The page shows five clear states: before the first search, searching, results, no results, error.
+- A demo mode with clearly labelled sample data, so the page can be previewed without Ollama.
+
+## Non-goals
+
+- No history of past questions, no database, no accounts, no background jobs or polling.
+- No new research features (nothing the CLI cannot do).
+
+## Anti-goals (a failure even if the page works)
+
+- `python3 main.py <file>` behaves differently in any way. Grading runs `main.py`, so no file that
+  `main.py` imports is changed.
+- The web layer quietly patches over a problem in the team's code. If the existing code does not
+  return something, or does something wrong, the page shows exactly that. Those problems go to the
+  team meeting, not into a workaround (see "Known gaps").
+
+## Constraints
+
+- Ollama with `llama3.2` must be running for real use, as for the CLI. A full search takes about a
+  minute or more.
+- Local, single user: one browser tab talking to one Python process on the same computer.
+- Commits go in under the repository owner's GitHub account, without AI co-author lines.
+
+## Approaches considered
+
+| Approach | Trade-off | Decision |
+|---|---|---|
+| Plain HTML/CSS/JS served by FastAPI | No Node toolchain, but page state (selection, style, per-area loading/errors) is hand-wired | Not chosen |
+| React + TypeScript + Vite, with a thin FastAPI adapter | Cleaner component and state structure, typed contract with the backend; needs Node to build | **Chosen by the project owner** |
+
+## Architecture
+
+```
+browser (React, web/src)  --HTTP JSON-->  web_server.py (FastAPI)  --calls-->  main.answer_request
+                                                                     --calls-->  llm.router.route, llm.chat.run_tool
+```
+
+- `web_server.py` (new, repository root) holds the HTTP adapter and serves the built page from
+  `web/dist`. It imports `main`, `llm.router` and `llm.chat`; it changes none of them.
+- `web/` (new) holds the React app. `web/node_modules` and `web/dist` are not committed.
+- `requirements-web.txt` (new) lists `fastapi` and `uvicorn`, so `requirements.txt` stays as it is.
+
+### Session
+
+One session in memory, the same dict the CLI passes around: `answer_request` returns
+`spoken`, `question`, `entries`, `papers`; the adapter then sets `summary = None`, `length = 150`,
+`style = "APA"` and an empty chat `history`, exactly as `start_chat` does before its loop.
+Only one request runs at a time; a second one gets HTTP 409.
+
+The session sent to the page holds `spoken`, `question`, `entries`, `papers`, `summary`, `length`,
+`style` and `thread`. `thread` is the list of chat turns shown on the page
+(`{role: "user" | "litscout", text, tool, ok}`), kept on the server so a page reload keeps it.
+`history` (the router's `ollama.chat` messages) stays on the server.
+
+A new search clears the session when it starts. If it fails, the page shows the error and the session
+stays empty, so a reload after a failed search shows the initial state. A chat action that fails keeps
+the session as it was (the chat tools already return their own error text without changing it).
+
+Every chat turn is added to `history` and `thread`, also when a button picked the tool, so later
+free-text messages ("make it shorter") still have their context. For a button the user's turn is the
+message the researcher would have typed: "summarize the papers in 150 words", "use MLA",
+"export the summary", "add 10.48550/arXiv.1706.03762", or the typed refinement for `rephrase`.
+That same text is the `message` passed to `run_tool`.
+
+### No one types at the server
+
+`add_doi` and `export_summary` call `input()`. The server process reads standard input from
+`/dev/null`, so those calls take the branch the tools already have for "no one is typing":
+
+- `add_doi` on a paper that does not fit: the answer is "no", the reply is "OK, I left that paper out."
+- `export_summary`: confirms, uses `summary.txt`, saves in the folder the server was started from,
+  and replies with the path.
+
+The page shows these replies as they are. It offers no "add anyway" button and no browser download,
+because the existing tools do not support them from a non-interactive caller.
+
+### HTTP endpoints
+
+| Endpoint | Body | Calls | Returns |
+|---|---|---|---|
+| `POST /api/research` | `question` (text), `papers` (list of DOIs, arXiv IDs or links), optional `mode` and `selected_papers` | `main.answer_request({...})`, then the chat defaults above | the session |
+| `POST /api/chat` | `message`, optional `tool` (`rephrase`, `summary`, `add_doi`, `citations`, `export`), `length`, `style` | without `tool`: `route(message, history, length)`; then `run_tool(choice, message, session, answer_request)` | `reply`, the tool used, the session |
+| `GET /api/session` | none | none | the session, or empty (so a page reload keeps the results) |
+
+With `tool` given, the adapter builds the same `choice` dict the router returns (`tool`, `length`,
+`style`, `file_name: None`, `directory: None`) and calls `run_tool`. Without it, the message goes
+through the router like a typed chat message.
+
+Errors follow `main.main()`: `ValueError` -> 422 with "Sorry, that did not work. Please try again. …";
+`ConnectionError` and `ArxivAPIError` -> 502 with "Sorry, arXiv or Ollama could not be reached. …".
+Anything else -> 500 with the exception type and message (the CLI would crash with a traceback).
+
+A paper is sent as the dict the code holds (`title`, `link`, `doi`, `arxiv_id`, `authors`, `year`,
+`abstract`, `numbered_abstract`, `fits`, `reason`, `recommended`, `weaker`, ...), plus its position.
+
+## The page
+
+Layout follows the agreed wireframe. Desktop: ask bar on top; ranked papers on the left, the selected
+paper on the right; "Continue research" below. Narrow screens (down to 320 px) stack everything.
+
+1. **Ask.** Question box and a list of optional recommended papers (DOI, arXiv ID or link). Three
+   examples copied into the front end from `data/requests` (no DOIs: `01_snow_driving`; good DOIs:
+   `07_diffusion_good_dois`; unrelated and broken: `09_snow_unrelated_and_broken`) fill the question
+   and the paper list with one click; a paper given as `{doi, title}` contributes its `doi`.
+   Submit runs `/api/research`.
+2. **Results.** "You asked" (spoken) and "Research question" (cleaned). Each ranked paper: position,
+   title, authors and year, arXiv link, "Recommended to you" when `recommended`, "Weaker match" when
+   `weaker`, and the reason ("Why it fits" or "Weaker match"). A checkbox per paper selects it for
+   comparison. Clicking a paper opens it on the right: link, DOI, reason and the numbered abstract
+   ([S1], [S2], ...). The sections the CLI prints per paper (why read it with its quote, key points,
+   task / data / method / results) appear with "Not returned by the backend".
+   **Recommended papers:** the DOIs the researcher gave (`entries`) are listed; the check result for
+   each appears as "Not returned by the backend", because `answer_request` does not return it.
+3. **Continue research** (one thread of replies, newest last):
+   - free text "Ask LitScout" -> router, as in the CLI chat;
+   - Refine question -> `rephrase` (runs the search again; the list updates);
+   - Add paper -> `add_doi`;
+   - Summary with a word count (default 150) -> `summary`;
+   - Citation style APA / MLA / Chicago -> `citations`;
+   - Export -> `export`;
+   - Compare selected (two or more ticked) -> a new `/api/research` with `mode: "compare"`,
+     `question` = the session's `spoken` (the same text `rephrase` starts from; `answer_request`
+     cleans it again), `papers` = the session's `entries` (including DOIs added in the chat, as
+     `rephrase` does), and `selected_papers` as arXiv IDs. As in the CLI this runs the whole search
+     again and starts a new session; the button says so before it runs. If the new ranking no longer
+     holds two of the ticked papers, `answer_request` only prints that; the page shows the new
+     results as they come back. The comparison itself is only printed, so the page says
+     "Not returned by the backend".
+
+### States
+
+| State | What the page shows |
+|---|---|
+| Initial | Ask area with example questions; empty results area explaining what will appear |
+| Searching | Inputs locked, elapsed time, the steps the CLI goes through (not live progress: the backend reports none) |
+| Results | As above |
+| No results | The CLI's own sentence: "No papers were found on arXiv for this question." |
+| Error | The backend's message, and a "Try again" button that keeps the inputs |
+
+Each "Continue research" action has its own pending and error state inside the thread.
+
+### Demo mode
+
+`?demo=initial|searching|results|empty|error` switches the API client to sample data, shows a
+"Sample data" banner and a state switcher. Real use never shows it.
+
+### Look
+
+A calm reading tool rather than a dashboard: warm paper-white background, a serif for paper titles,
+a clean sans for the interface, monospace for IDs and sentence labels, one accent colour for actions.
+Details are left to the builder.
+
+## Known gaps (for the team meeting; the page shows them as they are)
+
+1. Per-paper "why read it" + quote, key points and task / data / method / results are printed by
+   `describe()` in `main.py` and not returned.
+2. The recommended-paper check reports (`check_citations`) and the "arXiv stopped answering" note are
+   printed and not returned.
+3. Compare and synthesis run only at the start of a request (`mode`), rerun the search, and are
+   printed, not returned. Their `[P1:S2]` citations cannot be turned into APA / MLA / Chicago. The
+   chat summary always covers all ranked papers, not a selection.
+4. `add_doi` and `export_summary` ask questions with `input()`, so from the web an unfit paper can
+   never be added and export always saves `summary.txt` on the server.
+5. No progress events during a search.
+
+## Testing
+
+- Python: `unittest` tests for `web_server.py` with `answer_request`, `route` and `run_tool` patched,
+  like the existing tests. Existing tests must still pass.
+- Front end: TypeScript check and production build; browser check of all five states in demo mode,
+  desktop and 320 px.
+- End to end: the same question through the CLI and the page, comparing ranked papers and chat
+  replies. Needs Ollama with `llama3.2` on the test machine.
+
+## Delivery
+
+Work is committed on `feature/web-ui` (from `main@d3dff2c`) in small commits. Nothing is pushed to the
+team repository without the owner's OK.
+
+## Calls made while writing this design (check these)
+
+- Examples are copied into the front end, not served by a new endpoint: three files, and copying
+  keeps the API at three endpoints.
+- Compare resends `spoken` and the session `entries`, the same inputs `rephrase` uses.
+- A new search clears the session first; a failed search leaves it empty.
+- Button actions are written into the chat history as the sentence a researcher would type.
+- The server reads standard input from `/dev/null` (see "No one types at the server").
+
+## Left to the builder
+
+Component structure, styling details, copy, port numbers, Vite proxy setup, test layout.
