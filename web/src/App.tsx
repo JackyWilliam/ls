@@ -34,7 +34,10 @@ export default function App() {
     demo && demo.boot.question ? { question: demo.boot.question, papers: parsePaperList(demo.boot.papersText) } : null,
   );
   const [startedAt, setStartedAt] = useState<number | null>(demoState === "searching" ? Date.now() - 37_000 : null);
-  const [openPaper, setOpenPaper] = useState<number | null>(null);
+  // The open paper is kept by its arXiv ID, not its rank: a new search can put another paper at that rank.
+  const [openPaper, setOpenPaper] = useState<string | null>(null);
+  // After a reload the server may still be running a chat action started before; the page waits with it.
+  const [restoredBusy, setRestoredBusy] = useState(false);
   const [ticked, setTicked] = useState<string[]>([]);
   const [pending, setPending] = useState<Pending | null>(null);
   const [failure, setFailure] = useState<ChatFailure | null>(null);
@@ -51,6 +54,7 @@ export default function App() {
         }
         setSession(response.session);
         setPhase(phaseFor(response.session));
+        setRestoredBusy(response.busy);
         if (response.session) setQuestion(response.session.spoken);
       },
       (reason) => {
@@ -66,7 +70,7 @@ export default function App() {
     if (pending || failure || turns > 0) bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [turns, pending, failure]);
 
-  const busy = phase === "searching" || pending !== null;
+  const busy = phase === "searching" || pending !== null || restoredBusy;
 
   async function runSearch(body: ResearchBody) {
     setPhase("searching");
@@ -91,13 +95,13 @@ export default function App() {
   async function runChat(body: ChatBody) {
     setPending({ message: body.message, tool: body.tool });
     setFailure(null);
-    const before = session?.question;
+    const before = session?.spoken;
     try {
       const response = await api.chat(body);
       setSession(response.session);
       // rephrase answers with an error text and leaves the session as it was when its search fails,
       // so only a changed question means the list was replaced.
-      if (response.tool === "rephrase" && response.session.question !== before) {
+      if (response.session.spoken !== before) {
         setOpenPaper(null);
         setTicked([]);
         setQuestion(response.session.spoken);
@@ -111,9 +115,10 @@ export default function App() {
   }
 
   const paper = useMemo(
-    () => session?.papers.find((item) => item.position === openPaper) ?? null,
+    () => session?.papers.find((item) => paperKey(item) === openPaper) ?? null,
     [session, openPaper],
   );
+  const liveTicks = session ? ticked.filter((key) => session.papers.some((item) => paperKey(item) === key)) : [];
 
   function toggleTick(key: string) {
     setTicked((current) => (current.includes(key) ? current.filter((item) => item !== key) : [...current, key]));
@@ -123,7 +128,12 @@ export default function App() {
     if (!session) return;
     // The CLI only compares at the start of a request, so this is a new request with the same inputs
     // the rephrase tool would use: the spoken question and the papers given so far.
-    void runSearch({ question: session.spoken, papers: session.entries, mode: "compare", selected_papers: ticked });
+    // main.choose_papers matches an ID only with its version (2006.11239v2); a DOI has none, so it is
+    // what the page sends, and it still matches when arXiv has a newer version by the next search.
+    const selected = session.papers
+      .filter((item) => liveTicks.includes(paperKey(item)))
+      .map((item) => item.doi || item.arxiv_id || item.title);
+    void runSearch({ question: session.spoken, papers: session.entries, mode: "compare", selected_papers: selected });
   }
 
   function newResearch() {
@@ -135,7 +145,6 @@ export default function App() {
   }
 
   const home = phase === "initial";
-  const liveTicks = session ? ticked.filter((key) => session.papers.some((item) => paperKey(item) === key)) : [];
 
   return (
     <div className={`app ${home ? "is-home" : "is-chat"} ${paper ? "has-panel" : ""}`}>
@@ -176,7 +185,8 @@ export default function App() {
             openPaper={openPaper}
             ticked={liveTicks}
             busy={busy}
-            onOpen={(item: Paper) => setOpenPaper(item.position === openPaper ? null : item.position)}
+            restoredBusy={restoredBusy}
+            onOpen={(item: Paper) => setOpenPaper(paperKey(item) === openPaper ? null : paperKey(item))}
             onTick={toggleTick}
             onRetry={() => request && void runSearch(request)}
             onEdit={() => {
@@ -191,11 +201,11 @@ export default function App() {
         <div ref={bottom} />
       </main>
 
-      {!home && session && phase === "results" && (
+      {!home && session && (phase === "results" || phase === "empty") && (
         <Composer session={session} busy={busy} tickedCount={liveTicks.length}
                   onChat={(body) => void runChat(body)} onCompare={compare} />
       )}
-      {paper && <PaperPanel key={paper.position} paper={paper} onClose={() => setOpenPaper(null)} />}
+      {paper && <PaperPanel key={openPaper} paper={paper} onClose={() => setOpenPaper(null)} />}
     </div>
   );
 }

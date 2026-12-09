@@ -52,6 +52,8 @@ export function Composer({ session, busy, tickedCount, onChat, onCompare }: Prop
   }, []);
 
   const lengthOk = Number.isInteger(length) && length >= 20 && length <= 2000;
+  // Summary, citations and export all write about the ranked papers; with none they can only fail.
+  const noPapers = session.papers.length === 0;
   const canSend = !busy && text.trim() !== "";
 
   function send() {
@@ -128,12 +130,12 @@ export function Composer({ session, busy, tickedCount, onChat, onCompare }: Prop
         )}
 
         <div className="actions" role="toolbar" aria-label="Follow-up actions">
-          <button type="button" className={`pill ${popover === "summary" ? "pill-on" : ""}`} disabled={busy}
+          <button type="button" className={`pill ${popover === "summary" ? "pill-on" : ""}`} disabled={busy || noPapers}
                   onClick={() => toggle("summary")}>Summary</button>
           <div className="segmented" role="radiogroup" aria-label="Citation style">
             {STYLES.map((style) => (
               <button key={style} type="button" role="radio" aria-checked={session.style === style}
-                      className={session.style === style ? "on" : ""} disabled={busy}
+                      className={session.style === style ? "on" : ""} disabled={busy || noPapers}
                       onClick={() => onChat({ message: `use ${style}`, tool: "citations", style })}>
                 {style}
               </button>
@@ -143,7 +145,7 @@ export function Composer({ session, busy, tickedCount, onChat, onCompare }: Prop
                   onClick={() => pickMode("add_doi")}>Add paper</button>
           <button type="button" className={`pill ${mode === "rephrase" ? "pill-on" : ""}`} disabled={busy}
                   onClick={() => pickMode("rephrase")}>Refine question</button>
-          <button type="button" className={`pill ${popover === "export" ? "pill-on" : ""}`} disabled={busy}
+          <button type="button" className={`pill ${popover === "export" ? "pill-on" : ""}`} disabled={busy || noPapers}
                   onClick={() => toggle("export")}>Export</button>
           <button type="button" className={`pill ${popover === "compare" ? "pill-on" : ""}`}
                   disabled={busy || tickedCount < 2} onClick={() => toggle("compare")}

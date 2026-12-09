@@ -1,9 +1,12 @@
+import os
+import sys
 import unittest
 from unittest.mock import patch
 
 try:
     from fastapi.testclient import TestClient
-except ImportError:
+except (ImportError, RuntimeError):
+    # Starlette raises RuntimeError instead of ImportError when its test client's HTTP library is missing.
     # The web interface has its own requirements (requirements-web.txt). Without them these tests
     # are skipped, so the rest of the test suite still runs on a machine set up only for main.py.
     raise unittest.SkipTest("fastapi is not installed")
@@ -55,11 +58,12 @@ class WebServerTests(unittest.TestCase):
 
     @patch("web_server.answer_request", side_effect=fake_state)
     def test_research_passes_mode_and_selection(self, answer):
-        response = self.research(mode="compare", selected_papers=["2006.11239", "2112.10752"])
+        dois = ["10.48550/arXiv.2006.11239", "10.48550/arXiv.2112.10752"]
+        response = self.research(mode="compare", selected_papers=dois)
 
         request = answer.call_args.args[0]
         self.assertEqual(request["mode"], "compare")
-        self.assertEqual(request["selected_papers"], ["2006.11239", "2112.10752"])
+        self.assertEqual(request["selected_papers"], dois)
         self.assertEqual(response.json()["session"]["mode"], "compare")
 
     @patch("web_server.answer_request")
@@ -160,6 +164,46 @@ class WebServerTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertTrue(busy)
         answer.assert_not_called()
+
+    @patch("web_server.run_tool", return_value="Sorry, that did not work. Please try again. (no answer)")
+    @patch("web_server.answer_request", side_effect=fake_state)
+    def test_failed_rephrase_keeps_compare_mode(self, _, run_tool):
+        self.research(mode="compare", selected_papers=["10.48550/arXiv.2001.00001"])
+        response = self.client.post("/api/chat", json={"message": "what about rain", "tool": "rephrase"})
+
+        # run_tool leaves the session as it was when the new search fails, so the old results stay a compare run.
+        self.assertEqual(response.json()["session"]["mode"], "compare")
+
+    @patch("web_server.answer_request", side_effect=fake_state)
+    def test_successful_rephrase_clears_compare_mode(self, _):
+        def new_search(choice, message, state, research):
+            state.update(fake_state({"question": state["spoken"] + " or rain", "papers": []}))
+            return "I searched again with the new question"
+
+        self.research(mode="compare", selected_papers=["10.48550/arXiv.2001.00001"])
+        with patch("web_server.run_tool", side_effect=new_search):
+            response = self.client.post("/api/chat", json={"message": "what about rain", "tool": "rephrase"})
+
+        self.assertIsNone(response.json()["session"]["mode"])
+
+    def test_chat_while_a_search_runs_says_busy(self):
+        web_server.LOCK.acquire()
+        try:
+            response = self.client.post("/api/chat", json={"message": "summarize"})
+        finally:
+            web_server.LOCK.release()
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("still working", response.json()["detail"])
+
+    def test_server_start_reads_input_from_devnull(self):
+        original = sys.stdin
+        try:
+            # Entering the client runs the app's startup, as uvicorn does with either way of starting it.
+            with TestClient(web_server.app):
+                self.assertEqual(sys.stdin.name, os.devnull)
+        finally:
+            sys.stdin = original
 
 
 if __name__ == "__main__":

@@ -11,6 +11,7 @@ not return something, the page says so instead of this file filling it in (see w
 import os
 import sys
 import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -25,7 +26,18 @@ from main import answer_request
 CHAT_TOOLS = ["rephrase", "summary", "add_doi", "citations", "export"]
 PAGE_FOLDER = Path(__file__).resolve().parent / "web" / "dist"
 
-app = FastAPI(title="LitScout")
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    # No one types at the server: add_doi and export_summary ask with input(). Reading from an empty
+    # input makes them take the way they already have for "no one is typing" instead of waiting forever.
+    # This runs at startup, so it also holds when the server is started with `uvicorn web_server:app`.
+    sys.stdin = open(os.devnull, encoding="utf-8")
+    yield
+
+
+app = FastAPI(title="LitScout", lifespan=lifespan)
 
 # One researcher on one computer: the page works on one current research, like one run of main.py.
 # SESSION is the same dict main.answer_request returns and the chat tools change, so the tools see
@@ -143,10 +155,12 @@ def chat(body: ChatBody):
         raise HTTPException(422, f"Unknown citation style: {body.style}")
     if body.length is not None and not 20 <= body.length <= 2000:
         raise HTTPException(422, "The summary length must be between 20 and 2000 words.")
-    if SESSION is None:
-        raise HTTPException(409, "Ask a research question first.")
+    # The lock comes first: while a search runs the session is empty, and the answer should be "busy".
     take_lock()
     try:
+        if SESSION is None:
+            raise HTTPException(409, "Ask a research question first.")
+        spoken_before = SESSION["spoken"]
         try:
             if body.tool:
                 # A button already says which tool it means, so the router is not asked. The choice has
@@ -158,8 +172,9 @@ def chat(body: ChatBody):
             reply = run_tool(choice, message, SESSION, answer_request)
         except Exception as error:
             raise fail(error)
-        if choice["tool"] == "rephrase":
-            # The new search is a plain one: a comparison asked for earlier no longer applies to it.
+        if SESSION["spoken"] != spoken_before:
+            # rephrase ran a new, plain search: a comparison asked for earlier no longer applies to it.
+            # When its search fails, run_tool answers with an error and leaves the old session as it was.
             MODE = None
         # Every turn goes into the history, also a button's, so "make it shorter" still has its context.
         HISTORY.append({"role": "user", "content": message})
@@ -181,9 +196,6 @@ def main():
 
     # Titles on arXiv have letters and symbols that a Windows terminal can't always print (as in main.py).
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    # No one types at the server: add_doi and export_summary ask with input(). Reading from an empty
-    # input makes them take the way they already have for "no one is typing" instead of waiting forever.
-    sys.stdin = open(os.devnull, encoding="utf-8")
     if not PAGE_FOLDER.is_dir():
         print("The page is not built yet: run  cd web && npm install && npm run build", flush=True)
     print("LitScout is running at http://127.0.0.1:8000", flush=True)

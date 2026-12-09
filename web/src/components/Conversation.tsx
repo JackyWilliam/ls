@@ -102,7 +102,7 @@ function Searching({ startedAt }: { startedAt: number | null }) {
 }
 
 function Results({ session, openPaper, ticked, busy, onOpen, onTick }: {
-  session: Session; openPaper: number | null; ticked: string[]; busy: boolean;
+  session: Session; openPaper: string | null; ticked: string[]; busy: boolean;
   onOpen(paper: Paper): void; onTick(key: string): void;
 }) {
   const recommended = session.papers.filter((paper) => paper.recommended).length;
@@ -142,7 +142,7 @@ function Results({ session, openPaper, ticked, busy, onOpen, onTick }: {
             key={`${paperKey(paper)}-${paper.position}`}
             paper={paper}
             index={index}
-            open={paper.position === openPaper}
+            open={paperKey(paper) === openPaper}
             ticked={ticked.includes(paperKey(paper))}
             disabled={busy}
             onOpen={() => onOpen(paper)}
@@ -162,9 +162,10 @@ interface Props {
   startedAt: number | null;
   pending: Pending | null;
   failure: ChatFailure | null;
-  openPaper: number | null;
+  openPaper: string | null;
   ticked: string[];
   busy: boolean;
+  restoredBusy: boolean;
   onOpen(paper: Paper): void;
   onTick(key: string): void;
   onRetry(): void;
@@ -209,7 +210,13 @@ export function Conversation(props: Props) {
         </div>
       </div>
 
-      {phase === "results" && session?.thread.map((turn, index) => <TurnView key={index} turn={turn} />)}
+      {(phase === "results" || phase === "empty") && session?.thread.map((turn, index) => <TurnView key={index} turn={turn} />)}
+
+      {props.restoredBusy && !pending && (
+        <p className="note" aria-live="polite">
+          LitScout is still working on a request sent before this page was opened. Reload the page when it is done.
+        </p>
+      )}
 
       {pending && (
         <>
