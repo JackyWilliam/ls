@@ -228,5 +228,24 @@ class SummarizerTests(unittest.TestCase):
 
         self.assertEqual(summary, "- Air fact. [1]\n- Ocean fact. [2]")
 
+    @patch("llm.summarizer.ollama.chat")
+    def test_inline_citations_in_parentheses_are_removed(self, chat):
+        # llama3.2 sometimes writes "(P1 S1)" into the claim; the citation is added after the claim anyway,
+        # and the label rewrite would turn it into "(one study S1)".
+        papers = [
+            {"title": "Air study", "numbered_abstract": "[S1] Fact about air.\n[S2] Air method."},
+            {"title": "Ocean study", "numbered_abstract": "[S1] Fact about oceans.\n[S2] Ocean method."},
+        ]
+        chat.return_value = chat_reply(
+            '{"claims": ['
+            '{"text": "Sensors degrade in snow (P1 S1).", "evidence": [{"paper": 1, "sentences": ["S1"]}]},'
+            '{"text": "Fusion of 3D (2021) data helps (P2:S1, P2:S2).", "evidence": [{"paper": 2, "sentences": ["S1"]}]}'
+            ']}'
+        )
+
+        summary = summarize_papers("How do sensors work in snow?", papers, length=60)
+
+        self.assertEqual(summary, "- Sensors degrade in snow. [1]\n- Fusion of 3D (2021) data helps. [2]")
+
 if __name__ == "__main__":
     unittest.main()

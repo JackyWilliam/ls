@@ -241,6 +241,9 @@ def _render_claim(claim, papers, minimum_papers=1, detailed_citations=True):
     text = " ".join(claim["text"].split())
     # Python owns citation formatting; model-written tags are removed to prevent false citations.
     text = re.sub(r"\s*\[P?\d+(?::S\d+)?(?:\s*;\s*P?\d+(?::S\d+)?)*\]", "", text).strip()
+    # Tags in parentheses, such as "(P1 S1)" or "(P2:S1, P2:S2)", are removed too. Only a group made of nothing
+    # but labels matches, so "(2021)" or "(3D)" stay.
+    text = re.sub(r"\s*\(\s*(?:P\d{1,2}|S\d{1,2})(?:\s*[:;,]?\s*(?:P\d{1,2}|S\d{1,2}))*\s*\)", "", text).strip()
     if not detailed_citations:
         # The [1], [2] citations give no P labels to the reader, so a label in the text points at nothing.
         # The comparison keeps them: it lists P1, P2 ... with their papers.

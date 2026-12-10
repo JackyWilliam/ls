@@ -112,10 +112,45 @@ def run_tool(choice, message, state, research):
     return CANT_DO
 
 
+# Words that ask for something rather than name a topic, e.g. "recommend related papers about radar".
+REQUEST_WORDS = {
+    "what", "about", "how", "also", "include", "including", "recommend", "recommended", "recommendation",
+    "recommendations", "related", "relevant", "similar", "papers", "paper", "articles", "article", "studies",
+    "study", "research", "literature", "find", "more", "some", "show", "please", "the", "and", "for", "with",
+    "into", "any", "other", "new", "direction", "give", "list", "can", "you", "could", "would", "like", "want",
+    "need", "tell", "look", "looking", "search", "focus", "add", "too", "instead", "then", "that", "this",
+    "those", "these", "its", "are",
+}
+PAPER_REQUEST = r"\b(?:recommend\w*|papers?|studies|literature)\b"
+
+
+def topic_words(message, question):
+    """The words a follow-up adds to the question: "radar" in "recommend related papers about radar"."""
+    known = set(re.findall(r"[a-z]+", question.lower()))
+    return [word for word in re.findall(r"[a-z]+", message.lower())
+            if len(word) >= 3 and word not in REQUEST_WORDS and word not in known]
+
+
+def rewrite_question(question, message):
+    """rephrase(), tried again when llama3.2 leaves out the new topic, or adds a request such as "what are
+    some recommended papers on radar?": question cleaning drops that request, and the new direction with it.
+    After three tries the last rewrite is used (a synonym such as "marine" for "oceans" is fine)."""
+    topics = topic_words(message, question)
+    for _ in range(3):
+        new_question = rephrase(question, message)
+        lowered = new_question.lower()
+        # "rains" and "raining" still contain "rain"; a plural topic word is matched without its "s".
+        keeps_topic = all(word.rstrip("s") in lowered for word in topics)
+        asks_for_papers = re.search(PAPER_REQUEST, lowered) and not re.search(PAPER_REQUEST, question.lower())
+        if keeps_topic and not asks_for_papers:
+            return new_question
+    return new_question
+
+
 def use_rephrase(message, state, research):
     # Add the follow-up to the question as it was first spoken, then do every step again
     # (clean the question, search arXiv, screen, rank) by calling main.answer_request.
-    new_question = rephrase(state["spoken"], message)
+    new_question = rewrite_question(state["spoken"], message)
     new_state = research({"question": new_question, "papers": state["entries"]})
     state.update(new_state)
     state["summary"] = None   # the old summary was about the old papers
@@ -162,7 +197,7 @@ def use_follow_up(message, state, research):
     if intent in ("extend", "recommend"):
         # Use the tolerant rephrase tool for the actual new question. The stricter structured
         # classifier is intentionally not used here, so normal inflections cannot block chat.
-        new_question = rephrase(state["spoken"], message)
+        new_question = rewrite_question(state["spoken"], message)
         new_state = research({"question": new_question, "papers": state["entries"]})
         state.update(new_state)
         state["summary"] = None
