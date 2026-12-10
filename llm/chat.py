@@ -121,7 +121,9 @@ def use_rephrase(message, state, research):
     state["summary"] = None   # the old summary was about the old papers
     # The search above printed every paper in detail. The short list repeats them at the end, so the
     # researcher sees the new top papers right next to the chat.
-    return f'I searched again with the new question: "{new_question}"\n\n' + show_papers(state["papers"])
+    # The rewrite starts from the question as spoken, so it can still hold "umm" or "you know"; the search
+    # cleaned it, and the researcher should see the question that was really searched.
+    return f'I searched again with the new question: "{state["question"]}"\n\n' + show_papers(state["papers"])
 
 
 def paper_numbers_from_message(message, paper_count):
@@ -164,7 +166,8 @@ def use_follow_up(message, state, research):
         new_state = research({"question": new_question, "papers": state["entries"]})
         state.update(new_state)
         state["summary"] = None
-        return f'I searched for related papers using: "{new_question}"\n\n' + show_papers(state["papers"])
+        # As in use_rephrase: show the cleaned question that was searched, not the spoken rewrite.
+        return f'I searched for related papers using: "{state["question"]}"\n\n' + show_papers(state["papers"])
 
     explicit_positions = paper_numbers_from_message(message, len(state["papers"]))
     if explicit_positions:

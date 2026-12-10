@@ -190,5 +190,43 @@ class SummarizerTests(unittest.TestCase):
         self.assertEqual(chat.call_count, 2)
 
 
+    @patch("llm.summarizer.ollama.chat")
+    def test_summary_keeps_only_as_many_claims_as_the_length_asks_for(self, chat):
+        # llama3.2 often writes more claims than asked; "120 words" must not come back as 200.
+        papers = [
+            {"title": "Air study", "numbered_abstract": "[S1] Fact about air.\n[S2] Air method.\n[S3] Air result."},
+            {"title": "Ocean study", "numbered_abstract": "[S1] Fact about oceans.\n[S2] Ocean method.\n[S3] Ocean result."},
+        ]
+        claims = [("Air fact.", 1, "S1"), ("Ocean fact.", 2, "S1"), ("Air method.", 1, "S2"),
+                  ("Ocean method.", 2, "S2"), ("Air result.", 1, "S3"), ("Ocean result.", 2, "S3")]
+        chat.return_value = chat_reply('{"claims": [' + ",".join(
+            f'{{"text": "{text}", "evidence": [{{"paper": {paper}, "sentences": ["{label}"]}}]}}'
+            for text, paper, label in claims) + ']}')
+
+        summary = summarize_papers("How does industry affect these environments?", papers, length=120)
+
+        # 120 words is four claims, the number the prompt asks for (about 30 words each).
+        self.assertEqual(summary.count("\n- ") + 1, 4)
+        self.assertNotIn("Air result.", summary)
+
+    @patch("llm.summarizer.ollama.chat")
+    def test_a_short_summary_still_draws_on_two_papers(self, chat):
+        # "make it shorter" halves the length; the two claims kept must not both cite the same paper.
+        papers = [
+            {"title": "Air study", "numbered_abstract": "[S1] Fact about air.\n[S2] Air method."},
+            {"title": "Ocean study", "numbered_abstract": "[S1] Fact about oceans.\n[S2] Ocean method."},
+        ]
+        chat.return_value = chat_reply(
+            '{"claims": ['
+            '{"text": "Air fact.", "evidence": [{"paper": 1, "sentences": ["S1"]}]},'
+            '{"text": "Air method.", "evidence": [{"paper": 1, "sentences": ["S2"]}]},'
+            '{"text": "Ocean fact.", "evidence": [{"paper": 2, "sentences": ["S1"]}]}'
+            ']}'
+        )
+
+        summary = summarize_papers("How does industry affect these environments?", papers, length=60)
+
+        self.assertEqual(summary, "- Air fact. [1]\n- Ocean fact. [2]")
+
 if __name__ == "__main__":
     unittest.main()
