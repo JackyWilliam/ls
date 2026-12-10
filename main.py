@@ -358,7 +358,12 @@ def rank(pool, queries):
 
 
 def describe(position, paper):
-    """Prints one ranked paper. Every statement about the paper is made from its own abstract."""
+    """Prints one ranked paper. Every statement about the paper is made from its own abstract.
+
+    Returns what it printed about the paper, so a caller other than the terminal (the web page) can
+    show it too: {"explanation", "quote", "key_points", "details"}. A part a tool could not make is None.
+    """
+    description = {"explanation": None, "quote": None, "key_points": None, "details": None}
     paper_text = paper["numbered_abstract"]
     say(f"\n{position}. {paper['title']}")
     say(f"   Link: {paper['link']}")
@@ -377,6 +382,8 @@ def describe(position, paper):
     if isinstance(explained, dict) and explained.get("explanation") and explained.get("quote"):
         say(f"   Why read it: {explained['explanation']}")
         say(f'   Evidence from the abstract: "{explained["quote"]}"')
+        description["explanation"] = explained["explanation"]
+        description["quote"] = explained["quote"]
     try:
         summary = summarize(paper_text)
     except ValueError:
@@ -385,14 +392,35 @@ def describe(position, paper):
         say("   Key points:")
         for line in summary.splitlines():
             say("   " + line)
+        description["key_points"] = summary
     try:
         details = extract(paper_text)
     except ValueError:
         details = None
     if isinstance(details, dict):
+        shown_details = {}
         for key in ["task", "data", "method", "results"]:
             if isinstance(details.get(key), dict) and details[key].get("value"):
                 say(f"   {key.capitalize()}: {details[key]['value']}")
+                shown_details[key] = {"value": details[key]["value"], "quote": details[key].get("quote", "")}
+        # Only the details that were printed: one with no value is left out, as on the screen.
+        description["details"] = shown_details or None
+    return description
+
+
+def report_summary(report, shown):
+    """One recommended-paper check as plain data: what the PAPERS RECOMMENDED TO YOU part prints about it."""
+    paper = report["paper"]
+    # A report keeps the paper itself; only what is printed about it is copied, so the result can be sent as JSON.
+    return {
+        "given": report["given"],
+        "status": report["status"],     # "fits", "unfit", "broken" or "unchecked"
+        "note": report["note"],
+        "title": paper["title"] if paper else None,
+        "link": paper["link"] if paper else None,
+        "position": shown.index(paper) + 1 if report["status"] == "fits" else None,
+        "reason": paper.get("reason") if report["status"] == "unfit" else None,
+    }
 
 
 def choose_papers(ranked, choices):
@@ -515,17 +543,21 @@ def answer_request(request):
     if not shown:
         say("No papers were found on arXiv for this question.")
     for position, paper in enumerate(shown, start=1):
-        describe(position, paper)
+        paper["description"] = describe(position, paper)
 
     mode = str(request.get("mode", "")).strip().lower()
     if not mode and request.get("selected_papers") is not None:
         mode = "compare"
     if not mode and follow_up_result and follow_up_result["intent"] == "compare":
         mode = "compare"
+    analysis_result = None
     if mode in ("synthesis", "multi_summary", "compare", "cross_analysis"):
+        # What was printed below is also returned, so the web page can show the analysis or why there is none.
+        analysis_result = {"mode": mode, "heading": None, "text": None, "error": None}
         selected, groups = analysis_selection(shown, request)
         if len(selected) < 2:
             say("\nCross-paper analysis needs at least two valid selected papers.")
+            analysis_result["error"] = "Cross-paper analysis needs at least two valid selected papers."
         else:
             try:
                 if mode in ("synthesis", "multi_summary"):
@@ -536,10 +568,13 @@ def answer_request(request):
                     heading = "CROSS-PAPER ANALYSIS"
             except ValueError as error:
                 say(f"\nThe selected papers could not be analyzed together: {error}")
+                analysis_result["error"] = f"The selected papers could not be analyzed together: {error}"
             else:
                 say(f"\n{heading} (based on the selected abstracts)")
                 for line in analysis.splitlines():
                     say(line)
+                analysis_result["heading"] = heading
+                analysis_result["text"] = analysis
     say()
 
     # Everything the chat needs to carry on from here. The chat tools read and change this dict.
@@ -547,7 +582,11 @@ def answer_request(request):
         "spoken": spoken,       # the question as the researcher said it (filler words and all)
         "question": question,   # the cleaned research question
         "entries": entries,     # the DOIs the researcher gave us (the chat can add more)
-        "papers": shown,        # the ranked papers, best match first
+        "papers": shown,        # the ranked papers, best match first; each has the "description" printed for it
+        # What was printed about this search, for a caller that is not the terminal (the web page):
+        "reports": [report_summary(report, shown) for report in reports],   # the recommended papers, checked
+        "arxiv_complete": arxiv_is_answering,   # False: arXiv stopped answering, the list is from fewer searches
+        "analysis": analysis_result,            # the comparison or synthesis that was asked for, or None
     }
 
 

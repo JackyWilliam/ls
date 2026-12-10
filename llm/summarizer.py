@@ -204,12 +204,44 @@ def _sentence_label(value):
     return label if re.fullmatch(r"S\d+", label) else None
 
 
+def _drop_paper_labels(text, paper_count):
+    """Takes the labels P1, P2 ... out of a claim that will be cited with [1], [2], where they point at nothing
+    the reader can see. Lead-ins such as ", as shown by P1 and P2" are removed; a label inside the sentence
+    becomes a plain phrase ("one study", "two studies"), so the claim and its citation are kept."""
+    # Longest numbers first, so P12 is not read as P1. "\b" keeps a term such as "P300" from matching.
+    label = r"P(?:%s)\b" % "|".join(str(number) for number in range(paper_count, 0, -1))
+    labels = rf"(?:papers?\s+)?{label}(?:\s*(?:,|and|&)\s*{label})*"
+    text = re.sub(rf"\s*,?\s*\b(?:as\s+)?(?:demonstrated|shown|reported|noted|found|described|seen|"
+                  rf"discussed|mentioned|suggested|highlighted)\s+(?:by|in)\s+{labels}", "", text, flags=re.I)
+    text = re.sub(rf"^\s*(?:in|according to|from)\s+{labels}\s*,\s*", "", text, flags=re.I)
+    text = re.sub(rf"\s*\(\s*{labels}\s*\)", "", text)
+
+    def phrase(match):
+        count = len(re.findall(label, match.group(0)))
+        if match.group(1):                       # "both P1 and P2", "all P1, P2 and P3"
+            return f"{match.group(1)} studies"
+        return {1: "one study", 2: "two studies", 3: "three studies"}.get(count, "several studies")
+
+    text = re.sub(rf"\b(?:(both|all)\s+)?{labels}", phrase, text, flags=re.I)
+    text = re.sub(r"\s+([.,;:])", r"\1", text)
+    text = re.sub(r"^[\s,;:]+", "", text).strip()
+    if not text:
+        return None
+    return text[0].upper() + text[1:]
+
+
 def _render_claim(claim, papers, minimum_papers=1, detailed_citations=True):
     if not isinstance(claim, dict) or not isinstance(claim.get("text"), str):
         return None
     text = " ".join(claim["text"].split())
     # Python owns citation formatting; model-written tags are removed to prevent false citations.
     text = re.sub(r"\s*\[P?\d+(?::S\d+)?(?:\s*;\s*P?\d+(?::S\d+)?)*\]", "", text).strip()
+    if not detailed_citations:
+        # The [1], [2] citations give no P labels to the reader, so a label in the text points at nothing.
+        # The comparison keeps them: it lists P1, P2 ... with their papers.
+        text = _drop_paper_labels(text, len(papers))
+        if text is None:
+            return None
     evidence = claim.get("evidence")
     if not text or not isinstance(evidence, list):
         return None
@@ -250,13 +282,15 @@ def _render_claim(claim, papers, minimum_papers=1, detailed_citations=True):
 
 
 def _generate_json(prompt, length):
-    output = ollama.generate(
+    # The summary and the comparison are answers the user reads in the chat, and the course requires
+    # ollama.chat() wherever the user talks to the LLM. One user message is the same input generate() gave.
+    output = ollama.chat(
         model="llama3.2",
-        prompt=prompt,
+        messages=[{"role": "user", "content": prompt}],
         format="json",
         options={"num_predict": max(1000, length * 4 + 500)},
     )
-    return read_json(output.response)
+    return read_json(output["message"]["content"])
 
 
 def summarize_papers(question, papers, length=150):
@@ -265,7 +299,11 @@ def summarize_papers(question, papers, length=150):
         raise ValueError("A multi-paper summary needs at least two papers")
     prompt = build_synthesis_prompt(question, papers, length)
     for _ in range(3):
-        answer = _generate_json(prompt, length)
+        try:
+            answer = _generate_json(prompt, length)
+        except ollama.ResponseError:
+            # Ollama aborts a looping answer ("token repeat limit reached", HTTP 500): one failed try, not a crash.
+            continue
         claims = answer.get("claims")
         if not isinstance(claims, list):
             continue
@@ -292,7 +330,11 @@ def compare_papers(question, papers, groups=None, length=400):
         "research_gaps": "Research gaps",
     }
     for _ in range(3):
-        answer = _generate_json(prompt, length)
+        try:
+            answer = _generate_json(prompt, length)
+        except ollama.ResponseError:
+            # Ollama aborts a looping answer ("token repeat limit reached", HTTP 500): one failed try, not a crash.
+            continue
         sections = []
         usable = True
         for key in MULTI_SECTIONS:

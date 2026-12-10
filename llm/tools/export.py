@@ -1,7 +1,7 @@
 """Export tool: checks typos, counts words, confirms with the researcher,
 and saves the summary (with its citations and references) to a text file.
 
-Function: export_summary(summary, file_name=None, directory=None)
+Function: export_summary(summary, file_name=None, directory=None, confirmed=False)
 
 Input:
     summary (str): the summary to save, already in its citation style (from citations.py). Required.
@@ -10,6 +10,9 @@ Input:
     directory (str, optional): the folder to save in, e.g. "C:/Users/me/Documents". If it is not given,
                                the file is saved in the folder the program was started from.
                                A folder that does not exist yet is made.
+    confirmed (bool, optional): True when the researcher already chose to export (the web page's Save
+                               button). Then nobody is asked, and the reply also gives the word count and
+                               whether typos were fixed, which the question would have shown.
 
 Output (str): what to tell the researcher, e.g. "I saved your summary to C:/.../snow_summary.txt",
               or "Export cancelled." if the researcher chooses not to export.
@@ -65,7 +68,7 @@ def check_typos(text: str) -> tuple[str, bool]:
         return text, False
 
 
-def export_summary(summary, file_name=None, directory=None):
+def export_summary(summary, file_name=None, directory=None, confirmed=False):
     # Step 1: check and fix typos, then count words with Python.
     cleaned_summary, had_typos = check_typos(summary)
     word_count = len(cleaned_summary.split())
@@ -76,10 +79,13 @@ def export_summary(summary, file_name=None, directory=None):
     else:
         prompt = f"No typos found. Word count: {word_count}. Export? (y/n): "
 
-    try:
-        confirm = input(prompt).strip().lower()
-    except EOFError:
-        confirm = "y"  # no one is typing (automated test): proceed with export
+    if confirmed:
+        confirm = "y"  # the researcher already chose to export
+    else:
+        try:
+            confirm = input(prompt).strip().lower()
+        except EOFError:
+            confirm = "y"  # no one is typing (automated test): proceed with export
 
     if confirm not in ("y", "yes", ""):
         return "Export cancelled."
@@ -108,7 +114,10 @@ def export_summary(summary, file_name=None, directory=None):
     path = (folder / file_name).resolve()
     path.write_text(summary + "\n", encoding="utf-8")
 
-    # Step 6: tell the researcher where it went.
+    # Step 6: tell the researcher where it went. A confirmed export also says what the question would have.
+    if confirmed:
+        fixed = "; spelling typos were fixed" if had_typos else ""
+        return f"I saved your summary to {path} ({word_count} words{fixed})."
     return f"I saved your summary to {path}"
 
 

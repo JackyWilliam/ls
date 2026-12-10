@@ -75,8 +75,11 @@ def clean_question(spoken_question):
         options = {"num_predict": 200}
         if tries == 1:
             options["temperature"] = 0
-        output = ollama.generate(model="llama3.2", prompt=prompt, format="json", options=options)
-        question = read_json(output.response).get("question")
+        # These are the user's own words, and the course requires ollama.chat() wherever the user talks
+        # to the LLM. One user message gives llama3.2 the same input that ollama.generate() did.
+        output = ollama.chat(model="llama3.2", messages=[{"role": "user", "content": prompt}], format="json",
+                             options=options)
+        question = read_json(output["message"]["content"]).get("question")
         if not isinstance(question, str) or not question.strip():
             continue
         question = " ".join(question.split())

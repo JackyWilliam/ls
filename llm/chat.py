@@ -95,7 +95,8 @@ def run_tool(choice, message, state, research):
         if tool == "citations":
             return use_citations(state)
         if tool == "add_doi":
-            return use_add_doi(message, state)
+            # add_anyway is never in the router's choice, so the command line still asks "yes or no".
+            return use_add_doi(message, state, choice.get("add_anyway"))
         if tool == "export":
             return use_export(choice, state)
     except NotImplementedError:
@@ -209,12 +210,13 @@ def use_export(choice, state):
     text = format_citations(state["summary"], state["papers"], state["style"])
     # file_name and directory are None when the message did not give them: the tool then asks for
     # the file name, and saves in the folder the program was started from.
-    return export_summary(text, choice["file_name"], choice["directory"])
+    # "confirmed" is never in the router's choice, so the command line still asks before saving.
+    return export_summary(text, choice["file_name"], choice["directory"], confirmed=choice.get("confirmed", False))
 
 
-def use_add_doi(message, state):
+def use_add_doi(message, state, add_anyway=None):
     count_before = len(state["papers"])
-    reply = add_doi(message, state["question"], state["papers"])
+    reply = add_doi(message, state["question"], state["papers"], add_anyway=add_anyway)
     if len(state["papers"]) > count_before:
         # The paper was added. Its DOI is also kept in "entries", so it is checked again if the
         # question is rephrased and the search runs again.

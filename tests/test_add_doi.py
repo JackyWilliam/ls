@@ -95,6 +95,27 @@ class AddDoiTests(unittest.TestCase):
         ask.assert_called_once()   # the researcher was asked, the paper was not added silently
         self.assertEqual(len(papers), 1)
 
+    @patch("builtins.input", side_effect=AssertionError("nobody is asked"))
+    @patch("llm.tools.add_doi.screen", return_value=EXCLUDE)
+    @patch("llm.tools.add_doi.arxiv_api.verify_doi")
+    def test_add_anyway_adds_a_bad_fit_without_asking(self, verify_doi, screen, ask):
+        verify_doi.return_value = make_paper()
+        papers = []
+        reply = add_doi("add 1706.03762", "q", papers, add_anyway=True)
+        self.assertEqual(len(papers), 1)
+        self.assertIn("Added as number 1", reply)
+
+    @patch("builtins.input", side_effect=AssertionError("nobody is asked"))
+    @patch("llm.tools.add_doi.screen", return_value=EXCLUDE)
+    @patch("llm.tools.add_doi.arxiv_api.verify_doi")
+    def test_without_add_anyway_a_bad_fit_is_left_out_with_its_reason(self, verify_doi, screen, ask):
+        verify_doi.return_value = make_paper()
+        papers = []
+        reply = add_doi("add 1706.03762", "q", papers, add_anyway=False)
+        self.assertEqual(papers, [])
+        self.assertIn("Attention Is All You Need does not seem to fit your question.", reply)
+        self.assertIn("It is about something else.", reply)
+
 
 if __name__ == "__main__":
     unittest.main()
