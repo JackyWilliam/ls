@@ -159,7 +159,7 @@ Each question goes through these steps. Every language-model step uses `llama3.2
 5. **Screen:** each paper's abstract is checked against the question, first strictly, then loosely (`llm/screener.py`).
 6. **Rank:** papers are ordered by how much of the question they cover.
 7. **Describe:** each ranked paper is explained, summarised and broken into task, data, method and results, only from its own abstract (`llm/explainer.py`, `llm/summarizer.py`, `llm/details.py`).
-8. **Chat:** a router reads each chat message with `ollama.chat` and picks the tool that handles it (`llm/router.py`, `llm/chat.py`, `llm/tools/`).
+8. **Chat:** a router reads each chat message with `ollama.chat` and picks the tool that handles it (`llm/router.py`, `llm/chat.py`, `llm/tools/`). Everything you talk to LitScout through uses `ollama.chat`: cleaning your question, and every answer you read in the chat (summaries, comparisons, explanations of a paper, and the refined question).
 
 ## Project structure
 
