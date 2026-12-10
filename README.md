@@ -146,7 +146,7 @@ Then open http://127.0.0.1:8000 in your browser (Ollama must be running). On the
 
 To preview the page without Ollama, open http://127.0.0.1:8000/?demo=results. It uses made-up sample papers and says so on the page.
 
-In the web page there is no one at the keyboard to answer "add it anyway?", so a paper you add that does not fit your question is left out, and the reply says why.
+In the web page, a paper you add that does not fit your question is left out at first, and the reply says why; the **Add it anyway** button under that reply adds it if you still want it. **Export** saves the file in the `exports/` folder of the project without asking first, and the reply gives the path and the word count.
 
 ## How it works
 
