@@ -131,8 +131,9 @@ class SummarizerTests(unittest.TestCase):
 
         self.assertIn("- Industry affects air and oceans. [1] [2]", result)
         self.assertIn("- Marine systems are affected. [2]", result)
-        # A label in the middle of a sentence cannot be cut out cleanly, so that sentence is left out.
-        self.assertNotIn("highlighting", result)
+        # A label in the middle of a sentence becomes a plain phrase, so the claim (and its citation) is kept:
+        # dropping such claims left too few and made the whole summary fail.
+        self.assertIn("- Soil changes too, with one study highlighting the need for monitoring. [3]", result)
         # "P300" is not a paper label: there are only three papers.
         self.assertIn("- The P300 signal rises. [3]", result)
         self.assertIn("- Methods differ. [1] [3]", result)
@@ -153,6 +154,35 @@ class SummarizerTests(unittest.TestCase):
         result = compare_papers("How is pollution measured?", papers)
 
         self.assertIn("P1 and P2 both measure pollution.", result)
+
+    def test_paper_labels_in_the_middle_become_plain_phrases(self):
+        from llm.summarizer import _drop_paper_labels
+        self.assertEqual(_drop_paper_labels("P1 and P2 introduce new datasets.", 3), "Two studies introduce new datasets.")
+        self.assertEqual(_drop_paper_labels("Both P1 and P2 show this.", 3), "Both studies show this.")
+        self.assertEqual(_drop_paper_labels("P1, P2 and P3 agree.", 3), "Three studies agree.")
+        self.assertEqual(_drop_paper_labels("Unlike P2, radar works.", 3), "Unlike one study, radar works.")
+
+    @patch("llm.summarizer.ollama.generate")
+    def test_an_aborted_generation_counts_as_one_failed_try(self, generate):
+        # Ollama stops a looping answer with HTTP 500 ("token repeat limit reached"); the next try may work.
+        import ollama
+        papers = [
+            {"title": "Air study", "numbered_abstract": "[S1] Fact about air. [S2] Air method."},
+            {"title": "Ocean study", "numbered_abstract": "[S1] Fact about oceans. [S2] Ocean method."},
+        ]
+        generate.side_effect = [
+            ollama.ResponseError("prediction aborted, token repeat limit reached", 500),
+            SimpleNamespace(response=(
+                '{"claims": ['
+                '{"text": "Industry affects air quality.", "evidence": [{"paper": 1, "sentences": ["S1"]}]},'
+                '{"text": "Industry also affects marine systems.", "evidence": [{"paper": 2, "sentences": ["S1"]}]}'
+                ']}')),
+        ]
+
+        result = summarize_papers("How does industry affect these environments?", papers)
+
+        self.assertIn("[2]", result)
+        self.assertEqual(generate.call_count, 2)
 
 
 if __name__ == "__main__":

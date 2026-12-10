@@ -205,19 +205,27 @@ def _sentence_label(value):
 
 
 def _drop_paper_labels(text, paper_count):
-    """Removes the labels P1, P2 ... from a claim that will be cited with [1], [2]. Returns None when one
-    is left in the middle of the sentence, where cutting it out would break the sentence."""
+    """Takes the labels P1, P2 ... out of a claim that will be cited with [1], [2], where they point at nothing
+    the reader can see. Lead-ins such as ", as shown by P1 and P2" are removed; a label inside the sentence
+    becomes a plain phrase ("one study", "two studies"), so the claim and its citation are kept."""
     # Longest numbers first, so P12 is not read as P1. "\b" keeps a term such as "P300" from matching.
     label = r"P(?:%s)\b" % "|".join(str(number) for number in range(paper_count, 0, -1))
     labels = rf"(?:papers?\s+)?{label}(?:\s*(?:,|and|&)\s*{label})*"
-    # Lead-ins that only point at papers: ", as demonstrated by P1 and P2", "In P2, ", "(P1)".
     text = re.sub(rf"\s*,?\s*\b(?:as\s+)?(?:demonstrated|shown|reported|noted|found|described|seen|"
                   rf"discussed|mentioned|suggested|highlighted)\s+(?:by|in)\s+{labels}", "", text, flags=re.I)
     text = re.sub(rf"^\s*(?:in|according to|from)\s+{labels}\s*,\s*", "", text, flags=re.I)
     text = re.sub(rf"\s*\(\s*{labels}\s*\)", "", text)
+
+    def phrase(match):
+        count = len(re.findall(label, match.group(0)))
+        if match.group(1):                       # "both P1 and P2", "all P1, P2 and P3"
+            return f"{match.group(1)} studies"
+        return {1: "one study", 2: "two studies", 3: "three studies"}.get(count, "several studies")
+
+    text = re.sub(rf"\b(?:(both|all)\s+)?{labels}", phrase, text, flags=re.I)
     text = re.sub(r"\s+([.,;:])", r"\1", text)
     text = re.sub(r"^[\s,;:]+", "", text).strip()
-    if not text or re.search(rf"\b{label}", text):
+    if not text:
         return None
     return text[0].upper() + text[1:]
 
@@ -289,7 +297,11 @@ def summarize_papers(question, papers, length=150):
         raise ValueError("A multi-paper summary needs at least two papers")
     prompt = build_synthesis_prompt(question, papers, length)
     for _ in range(3):
-        answer = _generate_json(prompt, length)
+        try:
+            answer = _generate_json(prompt, length)
+        except ollama.ResponseError:
+            # Ollama aborts a looping answer ("token repeat limit reached", HTTP 500): one failed try, not a crash.
+            continue
         claims = answer.get("claims")
         if not isinstance(claims, list):
             continue
@@ -316,7 +328,11 @@ def compare_papers(question, papers, groups=None, length=400):
         "research_gaps": "Research gaps",
     }
     for _ in range(3):
-        answer = _generate_json(prompt, length)
+        try:
+            answer = _generate_json(prompt, length)
+        except ollama.ResponseError:
+            # Ollama aborts a looping answer ("token repeat limit reached", HTTP 500): one failed try, not a crash.
+            continue
         sections = []
         usable = True
         for key in MULTI_SECTIONS:
