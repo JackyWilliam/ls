@@ -282,13 +282,15 @@ def _render_claim(claim, papers, minimum_papers=1, detailed_citations=True):
 
 
 def _generate_json(prompt, length):
-    output = ollama.generate(
+    # The summary and the comparison are answers the user reads in the chat, and the course requires
+    # ollama.chat() wherever the user talks to the LLM. One user message is the same input generate() gave.
+    output = ollama.chat(
         model="llama3.2",
-        prompt=prompt,
+        messages=[{"role": "user", "content": prompt}],
         format="json",
         options={"num_predict": max(1000, length * 4 + 500)},
     )
-    return read_json(output.response)
+    return read_json(output["message"]["content"])
 
 
 def summarize_papers(question, papers, length=150):

@@ -47,8 +47,10 @@ def rephrase(original_question, follow_up):
     # a much shorter answer means the LLM threw parts of the question away.
     prompt = build_prompt(original_question, follow_up)
     for _ in range(3):
-        output = ollama.generate(model="llama3.2", prompt=prompt, format="json")
-        question = read_json(output.response).get("question")
+        # The user's follow-up is rewritten into the question they see next, so this uses ollama.chat() as the
+        # course requires wherever the user talks to the LLM.
+        output = ollama.chat(model="llama3.2", messages=[{"role": "user", "content": prompt}], format="json")
+        question = read_json(output["message"]["content"]).get("question")
         if isinstance(question, str) and len(question.strip()) >= len(original_question.strip()) // 2:
             return " ".join(question.split())
     raise ValueError("The model did not return a new question")

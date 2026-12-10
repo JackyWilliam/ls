@@ -175,10 +175,13 @@ Selected papers:
 {_paper_context(papers)}
 Output:</query>"""
     for _ in range(3):
-        output = ollama.generate(
-            model="llama3.2", prompt=prompt, format="json", options={"num_predict": 500}
+        # This is the answer the user reads, so it uses ollama.chat() as the course requires; the intent
+        # classifiers above are routing, which the course allows on ollama.generate().
+        output = ollama.chat(
+            model="llama3.2", messages=[{"role": "user", "content": prompt}], format="json",
+            options={"num_predict": 500},
         )
-        answer = read_json(output.response)
+        answer = read_json(output["message"]["content"])
         # llama3.2 sometimes quotes the supporting sentence even when asked for its S-label. Convert
         # an exact abstract sentence back to its label before applying the normal evidence validator.
         for item in answer.get("evidence", []) if isinstance(answer.get("evidence"), list) else []:

@@ -6,6 +6,11 @@ from llm.follow_up import clarify_papers, classify_follow_up
 from llm.tools.rephrase import build_prompt, rephrase
 
 
+def chat_reply(content):
+    """What ollama.chat returns, in the dict form the code reads (output["message"]["content"])."""
+    return {"message": {"content": content}}
+
+
 class FollowUpTests(unittest.TestCase):
     @patch("llm.follow_up.ollama.generate")
     def test_identifies_cross_domain_extension(self, generate):
@@ -72,9 +77,9 @@ class FollowUpTests(unittest.TestCase):
         self.assertIn("How does industry affect air?", prompt)
         self.assertIn("What about oceans?", prompt)
 
-    @patch("llm.tools.rephrase.ollama.generate")
-    def test_chat_rephrase_returns_standalone_extended_question(self, generate):
-        generate.return_value = SimpleNamespace(response=(
+    @patch("llm.tools.rephrase.ollama.chat")
+    def test_chat_rephrase_returns_standalone_extended_question(self, chat):
+        chat.return_value = chat_reply((
             '{"question": "How does industry affect atmospheric and marine environments?"}'
         ))
 
@@ -82,9 +87,9 @@ class FollowUpTests(unittest.TestCase):
 
         self.assertIn("marine", question)
 
-    @patch("llm.tools.rephrase.ollama.generate")
-    def test_chat_rephrase_accepts_inflected_words_for_rain_follow_up(self, generate):
-        generate.return_value = SimpleNamespace(response=(
+    @patch("llm.tools.rephrase.ollama.chat")
+    def test_chat_rephrase_accepts_inflected_words_for_rain_follow_up(self, chat):
+        chat.return_value = chat_reply((
             '{"question": "How do self-driving cars see the road when it is raining and also snowing?"}'
         ))
 
@@ -94,14 +99,14 @@ class FollowUpTests(unittest.TestCase):
         )
 
         self.assertIn("raining", question)
-        self.assertEqual(generate.call_count, 1)
+        self.assertEqual(chat.call_count, 1)
 
-    @patch("llm.tools.rephrase.ollama.generate")
-    def test_chat_rephrase_retries_only_unusable_answers(self, generate):
-        generate.side_effect = [
-            SimpleNamespace(response='{"question": "Too short"}'),
-            SimpleNamespace(response='not json'),
-            SimpleNamespace(response=(
+    @patch("llm.tools.rephrase.ollama.chat")
+    def test_chat_rephrase_retries_only_unusable_answers(self, chat):
+        chat.side_effect = [
+            chat_reply('{"question": "Too short"}'),
+            chat_reply('not json'),
+            chat_reply((
                 '{"question": "How do self-driving cars see the road when it snows or rains?"}'
             )),
         ]
@@ -112,11 +117,11 @@ class FollowUpTests(unittest.TestCase):
         )
 
         self.assertIn("snows or rains", question)
-        self.assertEqual(generate.call_count, 3)
+        self.assertEqual(chat.call_count, 3)
 
-    @patch("llm.follow_up.ollama.generate")
-    def test_clarification_accepts_exact_sentence_text_as_evidence(self, generate):
-        generate.return_value = SimpleNamespace(response=(
+    @patch("llm.follow_up.ollama.chat")
+    def test_clarification_accepts_exact_sentence_text_as_evidence(self, chat):
+        chat.return_value = chat_reply((
             '{"text": "The study sampled coastal sediment.", '
             '"evidence": [{"paper": 1, "sentences": ['
             '"The study sampled water and sediment at eight coastal sites."]}]}'
