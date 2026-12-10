@@ -115,6 +115,16 @@ def directory_from(value, message):
     return None
 
 
+# Requests that operate on, explain, or extend the current results. Plain Python is the safety net when the
+# small model confuses a comparison with a generic summary, or names a tool that does not exist ("explain").
+# It deliberately does not match scope changes such as "what about rain", which belong to rephrase.
+FOLLOW_UP_PATTERN = (
+    r"\b(compare|comparison|contrast|agree|agreement|differ|difference|"
+    r"research gap|what does paper|explain paper|recommend\w* (?:related )?papers?|"
+    r"find (?:me )?(?:related )?papers?)\b"
+)
+
+
 def route(message, history, current_length=150):
     # The chat so far is sent too, so the LLM knows what "it" means in "make it shorter".
     # Only the last 6 messages are kept: llama3.2 is small and does better with a short context.
@@ -123,6 +133,8 @@ def route(message, history, current_length=150):
     messages.append({"role": "user",
                      "content": f"Current summary length: {current_length} words.\nNewest message: {message}"})
 
+    is_follow_up = re.search(FOLLOW_UP_PATTERN, message.lower()) is not None
+
     # Like the other tools in this project, the LLM gets three tries to give a usable answer.
     for _ in range(3):
         response = ollama.chat(model="llama3.2", messages=messages, format="json")
@@ -130,7 +142,11 @@ def route(message, history, current_length=150):
 
         tool = str(answer.get("tool", "")).strip().lower()
         if tool not in TOOLS:
-            continue  # not a tool we know: ask again
+            if not is_follow_up:
+                continue  # not a tool we know: ask again
+            # After a comparison llama3.2 kept answering "explain", a tool that does not exist; the message
+            # itself already says what it is, so the follow-up rule decides instead of asking again.
+            tool = "follow_up"
 
         # The length must be a sensible whole number. If it is not, the current length is kept.
         try:
@@ -152,15 +168,7 @@ def route(message, history, current_length=150):
         if style and tool in ("summary", "none") and length_from_message(message, current_length) is None:
             tool = "citations"
 
-        # These requests operate on, explain, or extend the current results. Plain Python provides a
-        # safety net when the small model confuses a comparison with a generic summary. It deliberately
-        # does not match scope changes such as "what about rain", which belong to rephrase.
-        follow_up_pattern = (
-            r"\b(compare|comparison|contrast|agree|agreement|differ|difference|"
-            r"research gap|what does paper|explain paper|recommend\w* (?:related )?papers?|"
-            r"find (?:me )?(?:related )?papers?)\b"
-        )
-        if re.search(follow_up_pattern, message.lower()):
+        if is_follow_up:
             tool = "follow_up"
 
         return {"tool": tool, "length": length, "style": style,
@@ -168,7 +176,9 @@ def route(message, history, current_length=150):
                 "directory": directory_from(answer.get("directory"), message)}
 
     # Three bad answers in a row: say no tool fits, and the chat tells the researcher what it can do.
-    return {"tool": "none", "length": current_length, "style": None, "file_name": None, "directory": None}
+    # A message that is plainly a follow-up still goes to the follow-up tool.
+    return {"tool": "follow_up" if is_follow_up else "none", "length": current_length,
+            "style": None, "file_name": None, "directory": None}
 
 
 if __name__ == "__main__":
