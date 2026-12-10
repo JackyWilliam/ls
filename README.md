@@ -2,7 +2,7 @@
 
 **A literature-review assistant that runs entirely on your own computer.**
 
-[![Watch the LitScout demo](docs/demo-thumbnail.png)](https://www.youtube.com/watch?v=REPLACE_WITH_VIDEO_ID)
+[![Watch the LitScout demo](docs/demo-thumbnail.png)](https://www.youtube.com/watch?v=DNDIsTU-Pgo)
 
 You ask a research question, out loud or typed, filler words included. LitScout searches arXiv, reads the abstracts it finds, keeps the papers that really fit your question, ranks them, and tells you in plain words why each one is worth reading. Every statement about a paper comes from that paper's own abstract. Then you can keep talking to it: ask for a cited summary, compare papers, add a paper you found yourself, change the citation style, or save your summary to a file.
 
