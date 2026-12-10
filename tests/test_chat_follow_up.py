@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from llm.chat import paper_numbers_from_message, use_follow_up
+from llm.chat import paper_numbers_from_message, use_follow_up, use_rephrase
 
 
 PAPERS = [
@@ -69,6 +69,29 @@ class ChatFollowUpTests(unittest.TestCase):
         self.assertIsNone(current["summary"])
         self.assertEqual(current["question"], replacement["question"])
 
+
+    @patch("llm.chat.rephrase", return_value="umm so like, how does pollution, you know, affect air and radar?")
+    @patch("llm.chat.classify_chat_follow_up", return_value="recommend")
+    def test_recommendation_reply_quotes_the_cleaned_question(self, classify, rephrase):
+        # The rewrite starts from the question as spoken, so it may keep "umm" and "you know"; the search
+        # cleans it first, and the reply must show the question that was really searched.
+        searched = {"spoken": rephrase.return_value, "question": "How does pollution affect air and radar?",
+                    "entries": [], "papers": [{"title": "New paper", "link": "https://example.test"}]}
+
+        reply = use_follow_up("recommend related papers about radar", state(), lambda request: searched)
+
+        self.assertIn('"How does pollution affect air and radar?"', reply)
+        self.assertNotIn("umm", reply)
+
+    @patch("llm.chat.rephrase", return_value="umm so like, how does pollution, you know, affect air and rain?")
+    def test_refine_reply_quotes_the_cleaned_question(self, rephrase):
+        searched = {"spoken": rephrase.return_value, "question": "How does pollution affect air and rain?",
+                    "entries": [], "papers": [{"title": "New paper", "link": "https://example.test"}]}
+
+        reply = use_rephrase("what about rain", state(), lambda request: searched)
+
+        self.assertIn('"How does pollution affect air and rain?"', reply)
+        self.assertNotIn("umm", reply)
 
 if __name__ == "__main__":
     unittest.main()

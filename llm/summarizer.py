@@ -165,8 +165,13 @@ def _paper_context(papers, groups=None):
     return "\n\n".join(blocks) + group_text
 
 
+def _claim_count(length):
+    # About 30 words a claim: the prompt asks for this many, and _fit_to_length keeps no more.
+    return max(2, round(length / 30))
+
+
 def build_synthesis_prompt(question, papers, length=150):
-    count = max(2, round(length / 30))
+    count = _claim_count(length)
     output_format = """Return only valid JSON with this shape:
 {"claims": [{"text": "one synthesis claim", "evidence": [{"paper": 1, "sentences": ["S1"]}]}]}
 Every claim needs at least one evidence object. Do not put citation tags in the claim text."""
@@ -312,10 +317,29 @@ def summarize_papers(question, papers, length=150):
             line = _render_claim(claim, papers, detailed_citations=False)
             if line and line not in rendered:
                 rendered.append(line)
+        rendered = _fit_to_length(rendered, length)
         cited_papers = {number for line in rendered for number in re.findall(r"\[(\d+)\]", line)}
         if len(rendered) >= 2 and len(cited_papers) >= 2:
             return "\n".join(f"- {line}" for line in rendered)
     raise ValueError("The model did not return a usable multi-paper synthesis")
+
+
+def _cited(line):
+    return set(re.findall(r"\[(\d+)\]", line))
+
+
+def _fit_to_length(lines, length):
+    """Keeps only as many claims as the prompt asked for, so "120 words" or "make it shorter" is what the
+    reader gets: llama3.2 often writes far more claims than asked. If the claims kept all cite one paper,
+    the last one gives way to the first claim from another paper, since a synthesis needs two papers."""
+    limit = _claim_count(length)
+    kept = lines[:limit]
+    cited = set().union(*map(_cited, kept)) if kept else set()
+    if len(cited) < 2:
+        other = next((line for line in lines[limit:] if _cited(line) - cited), None)
+        if other:
+            kept = kept[:-1] + [other]
+    return kept
 
 
 def compare_papers(question, papers, groups=None, length=400):
